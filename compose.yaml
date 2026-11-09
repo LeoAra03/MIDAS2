@@ -1,0 +1,168 @@
+name: filekit
+services:
+  postgres:
+    image: postgres:16.4-alpine
+    environment:
+      POSTGRES_DB: filekit
+      POSTGRES_USER: filekit
+      POSTGRES_PASSWORD: local-dev-only
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U filekit -d filekit"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [private]
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [private]
+
+  s3mock:
+    image: adobe/s3mock@sha256:ab01a6946750f451ca215a47e91030695b260e4003b8a5a6201d25029b8fca92
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_ROOT: /s3mockroot
+      COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS: filekit-private
+      COM_ADOBE_TESTING_S3MOCK_STORE_RETAIN_FILES_ON_EXIT: "true"
+    volumes:
+      - s3mock-data:/s3mockroot
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+      start_period: 25s
+    mem_limit: 512m
+    cpus: 1.0
+    networks: [private]
+
+  api:
+    build:
+      context: .
+      dockerfile: server.Dockerfile
+    command: ["sh", "-c", "npx prisma migrate deploy && npm run api"]
+    environment:
+      DATABASE_URL: postgresql://filekit:local-dev-only@postgres:5432/filekit?schema=public
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://s3mock:9090
+      S3_REGION: us-east-1
+      S3_BUCKET: filekit-private
+      S3_ACCESS_KEY: filekit-local
+      S3_SECRET_KEY: filekit-local-secret-change-me
+      DOWNLOAD_SIGNING_SECRET: local-only-filekit-download-secret-change-this
+      PUBLIC_API_URL: http://localhost:4000
+      FRONTEND_ORIGIN: http://localhost:8080,http://127.0.0.1:8080
+      JOB_TTL_SECONDS: 7200
+      CLEANUP_INTERVAL_MS: 5000
+      MAX_FILE_BYTES: 52428800
+      PORT: 4000
+    ports:
+      - "4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      s3mock:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [private, public]
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: server.Dockerfile
+    command: ["npm", "run", "worker"]
+    environment:
+      DATABASE_URL: postgresql://filekit:local-dev-only@postgres:5432/filekit?schema=public
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://s3mock:9090
+      S3_REGION: us-east-1
+      S3_BUCKET: filekit-private
+      S3_ACCESS_KEY: filekit-local
+      S3_SECRET_KEY: filekit-local-secret-change-me
+      MAX_FILE_BYTES: 52428800
+      JOB_TIMEOUT_MS: 120000
+      WORKER_CONCURRENCY: 4
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 768m
+    cpus: 3.0
+    networks: [private]
+    restart: unless-stopped
+
+  test:
+    build:
+      context: .
+      dockerfile: server.Dockerfile
+    command: ["npm", "run", "test:integration"]
+    environment:
+      DATABASE_URL: postgresql://filekit:local-dev-only@postgres:5432/filekit?schema=public
+      TEST_API_URL: http://api:4000
+    depends_on:
+      api:
+        condition: service_healthy
+      worker:
+        condition: service_started
+    volumes:
+      - ./tests:/workspace/tests:ro
+    networks: [private]
+    profiles: [test]
+
+  web:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./out:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+    cap_drop: [ALL]
+    cap_add: [CHOWN, NET_BIND_SERVICE, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    networks: [public]
+    profiles: [web]
+
+volumes:
+  postgres-data:
+  redis-data:
+  s3mock-data:
+
+networks:
+  private:
+    internal: true
+  public:

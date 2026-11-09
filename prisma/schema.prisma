@@ -1,0 +1,36 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+  EXPIRED
+  DELETED
+}
+
+model Job {
+  id           String    @id @default(uuid()) @db.Uuid
+  operation    String    @default("compress-pdf")
+  tokenHash    String    @map("token_hash") @db.Char(64)
+  inputKey     String    @unique @map("input_key")
+  outputKey    String?   @unique @map("output_key")
+  outputName   String    @map("output_name")
+  inputBytes   Int       @map("input_bytes")
+  status       JobStatus @default(QUEUED)
+  errorCode    String?   @map("error_code")
+  processingMs Int?      @map("processing_ms")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([expiresAt, status])
+  @@map("jobs")
+}

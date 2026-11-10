@@ -1,9 +1,53 @@
-node_modules/
-.next/
-/out/
-coverage/
-*.tsbuildinfo
+# Entorno
 .env
 .env.*
 !.env.example
+secrets/
+*.pem
+*.key
+*.crt
+
+# Datos locales
+data/
+pgdata/
+miniodata/
+redisdata/
+uploads/
+*.dump
+*.sql.gz
+
+# Logs
+*.log
+logs/
+
+# Node
+node_modules/
+dist/
+build/
+.next/
+.cache/
 npm-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Sistema
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+
+# Docker
+docker-compose.override.yml

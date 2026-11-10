@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Liko health loop every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+Unit=liko-health.service
+
+[Install]
+WantedBy=timers.target

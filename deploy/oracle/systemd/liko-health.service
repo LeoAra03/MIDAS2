@@ -1,0 +1,9 @@
+[Unit]
+Description=Liko health loop
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/liko/deploy/oracle
+ExecStart=/opt/liko/deploy/oracle/health-loop.sh

@@ -12,6 +12,9 @@ import { deleteObject, ensureBucket, getPdf, storePdf } from './storage';
 const execFileAsync = promisify(execFile);
 const prisma = new PrismaClient();
 const redis = new IORedis(process.env.REDIS_URL ?? 'redis://localhost:6379', { maxRetriesPerRequest: null });
+const workerConcurrency = Number(process.env.WORKER_CONCURRENCY ?? 4);
+const queueRateMax = Number(process.env.QUEUE_RATE_MAX ?? 20);
+const queueRateDuration = Number(process.env.QUEUE_RATE_DURATION_MS ?? 1000);
 
 async function compress(job: QueueJob<{ jobId: string }>): Promise<void> {
   const record = await prisma.job.findUnique({ where: { id: job.data.jobId } });
@@ -53,8 +56,8 @@ async function compress(job: QueueJob<{ jobId: string }>): Promise<void> {
 await ensureBucket();
 const worker = new Worker('pdf-compression', compress, {
   connection: redis,
-  concurrency: Number(process.env.WORKER_CONCURRENCY ?? 4),
-  limiter: { max: 20, duration: 1000 },
+  concurrency: workerConcurrency,
+  limiter: { max: queueRateMax, duration: queueRateDuration },
 });
 worker.on('failed', async (queueJob, error) => {
   if (!queueJob || queueJob.attemptsMade < (queueJob.opts.attempts ?? 1)) return;
@@ -65,7 +68,7 @@ worker.on('failed', async (queueJob, error) => {
   console.error(JSON.stringify({ event: 'job_failed', jobId: queueJob.data.jobId, code: 'PDF_PROCESSING_FAILED', detail: error.message }));
 });
 worker.on('error', (error) => console.error(JSON.stringify({ event: 'worker_error', message: error.message })));
-console.log(JSON.stringify({ event: 'worker_ready', concurrency: Number(process.env.WORKER_CONCURRENCY ?? 4) }));
+console.log(JSON.stringify({ event: 'worker_ready', concurrency: workerConcurrency, queueRateMax, queueRateDuration }));
 
 async function shutdown() {
   await worker.close();

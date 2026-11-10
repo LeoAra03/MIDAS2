@@ -1,5 +1,11 @@
 # FILEKIT — compresor PDF
 
+## Despliegue
+
+- [Plan de ejecución](PLAN-EJECUCION.md)
+- [Despliegue Oracle/Docker](deploy/oracle/README.md)
+- [Cliente opcional GPU Lab](gpu-lab/README.md)
+
 Una herramienta propia para un único flujo: PDF → trabajo en cola → PDF comprimido → descarga → borrado. El frontend se exporta como sitio estático; Fastify atiende la API, BullMQ/Redis encola, un worker valida y ejecuta Ghostscript sin privilegios, PostgreSQL guarda los trabajos y S3Mock ofrece almacenamiento S3-compatible privado para desarrollo y pruebas.
 
 ## Requisitos para Windows

@@ -42,7 +42,7 @@ services:
       retries: 20
       start_period: 25s
     mem_limit: 512m
-    cpus: 1.0
+    cpus: 2.0
     networks: [private]
 
   api:
@@ -80,7 +80,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 512m
-    cpus: 1.0
+    cpus: 2.0
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 5s
@@ -105,8 +105,12 @@ services:
       MAX_FILE_BYTES: 52428800
       JOB_TIMEOUT_MS: 120000
       WORKER_CONCURRENCY: 4
+      QUEUE_RATE_MAX: 20
+      QUEUE_RATE_DURATION_MS: 1000
     depends_on:
       api:
+        condition: service_healthy
+      s3mock:
         condition: service_healthy
     read_only: true
     tmpfs:
@@ -115,7 +119,7 @@ services:
     security_opt: [no-new-privileges:true]
     pids_limit: 64
     mem_limit: 768m
-    cpus: 3.0
+    cpus: 4.0
     networks: [private]
     restart: unless-stopped
 

@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Liko PostgreSQL backup every six hours
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+Unit=liko-backup.service
+
+[Install]
+WantedBy=timers.target

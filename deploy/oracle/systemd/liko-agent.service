@@ -1,0 +1,18 @@
+[Unit]
+Description=Liko autonomous agent loop
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/liko/deploy/oracle
+EnvironmentFile=-/opt/liko/deploy/oracle/.env
+ExecStart=/opt/liko/deploy/oracle/agent-loop.sh
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

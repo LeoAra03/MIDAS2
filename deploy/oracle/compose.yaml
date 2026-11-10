@@ -69,7 +69,7 @@ services:
   api:
     build:
       context: ../..
-      dockerfile: app/server.Dockerfile
+      dockerfile: server.Dockerfile
     command: ["sh", "-c", "npx prisma migrate deploy && npm run api"]
     env_file: .env
     environment:
@@ -104,7 +104,7 @@ services:
   worker:
     build:
       context: ../..
-      dockerfile: app/server.Dockerfile
+      dockerfile: server.Dockerfile
     command: ["npm", "run", "worker"]
     env_file: .env
     environment:

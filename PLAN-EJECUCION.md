@@ -7,6 +7,11 @@ usando el GPU Lab únicamente como acelerador opcional para tareas de
 planificación y revisión. El servicio principal debe seguir funcionando aunque
 ZeroGPU esté en cola, agotado o temporalmente fuera de servicio.
 
+La barra de calidad y las pruebas de salida están definidas en
+[`docs/enterprise-readiness.md`](docs/enterprise-readiness.md). El proyecto no
+se considera terminado mientras sus puertas de disponibilidad, recuperación,
+seguridad, operación y autonomía comercial sigan pendientes.
+
 ## Arquitectura objetivo
 
 ```text

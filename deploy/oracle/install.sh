@@ -33,7 +33,7 @@ for name in "${required[@]}"; do
     exit 1
   fi
 done
-chmod 700 install.sh health-loop.sh backup-loop.sh agent-loop.sh
+chmod 700 install.sh health-loop.sh backup-loop.sh restore-check.sh agent-loop.sh
 if (( ${#DOWNLOAD_SIGNING_SECRET} < 32 )); then
   echo "DOWNLOAD_SIGNING_SECRET debe tener al menos 32 caracteres." >&2
   exit 1
@@ -44,7 +44,7 @@ docker compose --env-file .env -f compose.yaml build --pull
 docker compose --env-file .env -f compose.yaml up -d
 
 for attempt in {1..30}; do
-  if curl --fail --silent --show-error http://127.0.0.1:4000/health >/dev/null; then
+  if docker compose --env-file .env -f compose.yaml exec -T api node -e "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
     echo "Liko está operativo."
     exit 0
   fi

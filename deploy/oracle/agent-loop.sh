@@ -11,7 +11,8 @@ fi
 
 while true; do
   if [[ -x "$RUN_ONCE" ]]; then
-    "$RUN_ONCE" || echo "agent-loop: run-once falló; reintento en ${INTERVAL}s." >&2
+    timeout --signal=TERM --kill-after=10s "${AGENT_RUN_TIMEOUT_SECONDS:-300}" "$RUN_ONCE" \
+      || echo "agent-loop: run-once falló o agotó su presupuesto; reintento en ${INTERVAL}s." >&2
   fi
   sleep "$INTERVAL"
 done

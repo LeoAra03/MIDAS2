@@ -1,0 +1,9 @@
+[Unit]
+Description=Liko PostgreSQL restore verification
+After=docker.service liko-backup.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/liko/deploy/oracle
+ExecStart=/opt/liko/deploy/oracle/restore-check.sh

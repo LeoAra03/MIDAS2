@@ -21,6 +21,10 @@ npm run build
 docker compose up --build -d postgres redis s3mock api worker
 ```
 
+`npm run build` genera `out/`, que es el directorio que sirve el contenedor
+`web`. Repítelo después de cualquier cambio del frontend antes de reiniciar
+ese perfil.
+
 En otra ventana, inicia el sitio estático generado:
 
 ```powershell

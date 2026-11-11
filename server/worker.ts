@@ -36,7 +36,7 @@ async function compress(job: QueueJob<{ jobId: string }>): Promise<void> {
     await writeFile(inputPath, bytes, { mode: 0o600 });
     await execFileAsync('gs', [
       '-dSAFER', '-dBATCH', '-dNOPAUSE', '-dQUIET', '-sDEVICE=pdfwrite',
-      '-dCompatibilityLevel=1.5', '-dPDFSETTINGS=/ebook', `-sOutputFile=${outputPath}`, inputPath,
+      '-dCompatibilityLevel=1.5', '-dPDFSETTINGS=/screen', `-sOutputFile=${outputPath}`, inputPath,
     ], { timeout: Number(process.env.JOB_TIMEOUT_MS ?? 120_000), maxBuffer: 1024 * 1024, killSignal: 'SIGKILL' });
     const output = await readFile(outputPath);
     if (output.length < 6 || output.subarray(0, 1024).indexOf(Buffer.from('%PDF-')) < 0) throw new Error('INVALID_OUTPUT');

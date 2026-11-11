@@ -1,6 +1,15 @@
 {$PUBLIC_HOSTNAME} {
     encode gzip
-    reverse_proxy 127.0.0.1:4000
+    handle /api/* {
+        uri strip_prefix /api
+        reverse_proxy api:4000
+    }
+    handle /health {
+        reverse_proxy api:4000
+    }
+    handle {
+        reverse_proxy web:8080
+    }
     header {
         -Server
         Strict-Transport-Security "max-age=31536000; includeSubDomains"

@@ -104,7 +104,7 @@ services:
       S3_SECRET_KEY: filekit-local-secret-change-me
       MAX_FILE_BYTES: 52428800
       JOB_TIMEOUT_MS: 120000
-      WORKER_CONCURRENCY: 4
+      WORKER_CONCURRENCY: 8
       QUEUE_RATE_MAX: 20
       QUEUE_RATE_DURATION_MS: 1000
     depends_on:

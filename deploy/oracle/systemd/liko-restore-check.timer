@@ -1,0 +1,10 @@
+[Unit]
+Description=Monthly Liko PostgreSQL restore verification
+
+[Timer]
+OnCalendar=*-*-01 03:00:00
+Persistent=true
+Unit=liko-restore-check.service
+
+[Install]
+WantedBy=timers.target

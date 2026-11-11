@@ -26,33 +26,39 @@ docker compose --env-file .env -f compose.yaml build
 docker compose --env-file .env -f compose.yaml up -d
 ```
 
-El Compose fija el API en `127.0.0.1:4000`; publícalo mediante un reverse
-proxy o Cloudflare Tunnel con TLS. PostgreSQL, Redis y MinIO permanecen en una
-red interna. MinIO corre en el mismo host y no expone su consola a Internet.
+El Compose no publica el API ni el frontend directamente: Caddy es el único
+servicio con puertos 80/443. Caddy sirve el frontend y enruta `/api/*` y
+`/health` al API interno. PostgreSQL, Redis y MinIO permanecen en una red
+interna. MinIO corre en el mismo host y no expone su consola a Internet.
 
 Para instalar y verificar el primer arranque:
 
 ```bash
-chmod 700 install.sh health-loop.sh backup-loop.sh agent-loop.sh
+chmod 700 install.sh health-loop.sh backup-loop.sh restore-check.sh agent-loop.sh
 ./install.sh
 install -m 0644 Caddyfile /etc/caddy/Caddyfile
 install -m 0644 systemd/liko-health.service /etc/systemd/system/
 install -m 0644 systemd/liko-health.timer /etc/systemd/system/
 install -m 0644 systemd/liko-backup.service /etc/systemd/system/
 install -m 0644 systemd/liko-backup.timer /etc/systemd/system/
+install -m 0644 systemd/liko-restore-check.service /etc/systemd/system/
+install -m 0644 systemd/liko-restore-check.timer /etc/systemd/system/
 install -m 0644 systemd/liko-agent.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now liko-health.timer liko-backup.timer liko-agent.service caddy
+systemctl enable --now liko-health.timer liko-backup.timer liko-restore-check.timer liko-agent.service caddy
 ```
 
-`agent-loop` ejecuta opcionalmente `/opt/liko/agent/run-once.sh` y no contiene
-credenciales ni implementa un modelo por sí mismo. Colibri, Ollama o el
-adaptador del GPU Lab deben exponerse mediante ese contrato `run-once.sh`.
+`agent-loop` ejecuta opcionalmente `/opt/liko/agent/run-once.sh`, con un
+presupuesto duro por ejecución, y no contiene credenciales ni implementa un
+modelo por sí mismo. Colibri, Ollama o el adaptador del GPU Lab deben
+exponerse mediante ese contrato `run-once.sh`.
 
 Los loops son deliberadamente pequeños: salud reinicia sólo API/worker si el
 endpoint falla; backup genera una copia local comprimida cada seis horas y
-conserva siete días. Configura una sincronización cifrada de `BACKUP_DIR` a un
-bucket externo antes de considerar completa la recuperación ante desastre.
+conserva siete días; `restore-check.sh` restaura el último dump en una base
+temporal y la elimina al terminar. Configura una sincronización cifrada de
+`BACKUP_DIR` a un bucket externo y prueba un restore en una VM limpia antes de
+considerar completa la recuperación ante desastre.
 
 ## Verificación
 

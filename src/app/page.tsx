@@ -111,7 +111,7 @@ export default function Home() {
     <main className="page-shell">
       <header className="topbar">
         <a className="wordmark" href="/" aria-label="FILEKIT inicio"><span className="mark">F</span>filekit</a>
-        <span className="privacy-pill"><span className="status-dot" /> Archivos privados · borrado automático</span>
+        <div className="topbar-actions"><a className="back-link" href="/playground">Laboratorio IA</a><span className="privacy-pill"><span className="status-dot" /> Archivos privados · borrado automático</span></div>
       </header>
 
       <section className="hero" aria-labelledby="page-title">

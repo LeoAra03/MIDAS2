@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+tools/puter-proxy/.env
 secrets/
 *.pem
 *.key
@@ -24,6 +25,7 @@ logs/
 node_modules/
 dist/
 build/
+out/
 .next/
 .cache/
 npm-debug.log*

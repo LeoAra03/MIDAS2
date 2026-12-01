@@ -1,12 +1,7 @@
-midas-leoara.duckdns.org {
+{$DOMAIN} {
   encode zstd gzip
-  handle /v1/* {
-    reverse_proxy api:4000
-  }
-  handle /health {
-    reverse_proxy api:4000
-  }
-  handle {
-    reverse_proxy web:8080
-  }
+  handle /v1/* { reverse_proxy api:4000 }
+  handle /health { reverse_proxy api:4000 }
+  handle /ops* { reverse_proxy agent:8080 }
+  handle { reverse_proxy web:80 }
 }

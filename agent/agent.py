@@ -11,7 +11,8 @@ import llm
 import mail
 import sources
 
-CAP = int(os.environ.get("DAILY_CAP", "15"))
+CAP = int(os.environ.get("DAILY_CAP","15"))
+GAP = float(os.environ.get("SEND_GAP","6"))
 GAP = float(os.environ.get("SEND_GAP", "6"))
 AREAS = [a for a in os.environ.get("AGENT_AREAS", "madrid,cdmx,bogota,buenosaires").split(",") if a]
 VERTS = [v for v in os.environ.get("AGENT_VERTS", "dentista,contador,abogado").split(",") if v]
@@ -125,8 +126,8 @@ def act_followups():
 def act_scan():
     import imaplib
     host = os.environ.get("IMAP_HOST", "")
-    user = os.environ.get("SMTP_USER", "")
-    pw = os.environ.get("SMTP_PASS", "")
+    user = os.environ.get("IMAP_USER", "") or os.environ.get("SMTP_USER", "")
+    pw = os.environ.get("IMAP_PASS", "") or os.environ.get("SMTP_PASS", "")
     if not host or not user or not pw:
         return "sin IMAP"
     n = 0

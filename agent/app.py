@@ -109,6 +109,10 @@ def scheduler():
         time.sleep(120)
 
 if __name__ == "__main__":
-    db.init()
+    for _ in range(60):
+        try:
+            db.init(); break
+        except Exception:
+            time.sleep(3)
     threading.Thread(target=scheduler, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8080), H).serve_forever()

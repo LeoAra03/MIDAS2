@@ -28,12 +28,12 @@ def _c():
     global _conn
     if _conn is not None and not _conn.closed:
         return _conn
-    for _ in range(8):
+    for _ in range(60):
         try:
             _conn = psycopg.connect(DSN, autocommit=True, connect_timeout=10)
             return _conn
         except Exception:
-            time.sleep(2)
+            time.sleep(3)
     raise RuntimeError("postgres no disponible")
 
 def _run(sql, args=()):

@@ -34,3 +34,19 @@ model Job {
   @@index([expiresAt, status])
   @@map("jobs")
 }
+
+model Order {
+  id             String    @id @default(uuid())
+  publicRef      String    @unique
+  plan           String
+  maxFiles       Int
+  priceClp       Int
+  status         String    @default("PENDING")
+  tokenHash      String?
+  usedFiles      Int       @default(0)
+  mpPreferenceId String?
+  mpPaymentId    String?   @unique
+  paidAt         DateTime?
+  createdAt      DateTime  @default(now())
+  expiresAt      DateTime
+}

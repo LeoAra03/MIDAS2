@@ -35,7 +35,7 @@ async function compress(job: QueueJob<{ jobId: string }>): Promise<void> {
     if (source.getPageCount() === 0) throw new Error('INVALID_PDF');
     await writeFile(inputPath, bytes, { mode: 0o600 });
     await execFileAsync('gs', [
-      '-dSAFER', '-dBATCH', '-dNOPAUSE', '-dQUIET', '-sDEVICE=pdfwrite',
+      '-dSAFER','-dBufferSpace=2000000','-dMaxBitmap=100000000','-dBufferSpace=2000000','-dMaxBitmap=100000000', '-dBATCH', '-dNOPAUSE', '-dQUIET', '-sDEVICE=pdfwrite',
       '-dCompatibilityLevel=1.5', '-dPDFSETTINGS=/screen', `-sOutputFile=${outputPath}`, inputPath,
     ], { timeout: Number(process.env.JOB_TIMEOUT_MS ?? 120_000), maxBuffer: 1024 * 1024, killSignal: 'SIGKILL' });
     const output = await readFile(outputPath);

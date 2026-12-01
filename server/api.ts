@@ -8,10 +8,11 @@ import IORedis from 'ioredis';
 import { PrismaClient } from '@prisma/client';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { deleteObject, ensureBucket, s3, storePdf, bucketName } from './storage';
+import { registerPayments } from './payments';
 import { hashJobToken, newJobToken, safePdfName, signDownload, tokenMatches, validDownloadSignature } from './auth';
 
 const MAX_FILE_BYTES = Number(process.env.MAX_FILE_BYTES ?? 50 * 1024 * 1024);
-const JOB_TTL_SECONDS = Number(process.env.JOB_TTL_SECONDS ?? 7200);
+const JOB_TTL_SECONDS = Number(process.env.JOB_TTL_SECONDS ?? 86400);
 const configuredDownloadSecret = process.env.DOWNLOAD_SIGNING_SECRET;
 if (process.env.NODE_ENV === 'production' && (!configuredDownloadSecret || configuredDownloadSecret.length < 32)) {
   throw new Error('DOWNLOAD_SIGNING_SECRET must be set to at least 32 characters in production');
@@ -22,7 +23,7 @@ const PUBLIC_API_URL = process.env.PUBLIC_API_URL ?? `http://localhost:${process
 const prisma = new PrismaClient();
 const redis = new IORedis(REDIS_URL, { maxRetriesPerRequest: null });
 const queue = new Queue('pdf-compression', { connection: redis });
-const app = Fastify({ logger: true, bodyLimit: MAX_FILE_BYTES + 1024 * 1024, trustProxy: false });
+const app = Fastify({ logger: true, bodyLimit: MAX_FILE_BYTES + 1024 * 1024, trustProxy: true });
 
 await app.register(helmet, {
   contentSecurityPolicy: {
@@ -110,6 +111,12 @@ app.get('/health', async (_request, reply) => {
 app.post('/v1/jobs', {
   config: { rateLimit: { max: 200, timeWindow: '1 minute' } },
 }, async (request, reply) => {
+  const t = request.headers["x-order-token"];
+  if (typeof t !== "string") return reply.code(402).send({ error: "PAYMENT_REQUIRED" });
+  const paid = (await prisma.order.findMany({ where: { status: "PAID", expiresAt: { gt: new Date() } } })).find(o => o.tokenHash && tokenMatches(t, o.tokenHash));
+  if (!paid) return reply.code(402).send({ error: "PAYMENT_REQUIRED" });
+  if (paid.usedFiles >= paid.maxFiles) return reply.code(402).send({ error: "QUOTA_EXHAUSTED" });
+  await prisma.order.update({ where: { id: paid.id }, data: { usedFiles: { increment: 1 } } });
   const upload = await request.file();
   if (!upload) return reply.code(400).send({ error: 'FILE_REQUIRED' });
   const bytes = await upload.toBuffer();
@@ -206,6 +213,7 @@ async function expireJobs(): Promise<void> {
   }
 }
 
+registerPayments(app, prisma);
 await ensureBucket();
 await app.listen({ port: Number(process.env.PORT ?? 4000), host: '0.0.0.0' });
 const cleanupInterval = setInterval(() => {

@@ -32,7 +32,8 @@ def send(to, subject, body):
     m = EmailMessage()
     m["From"] = f"{NAME} <{FROM}>"
     m["To"] = to
-    m["Subject"] = subject
+    m["Subject"] = " ".join(str(subject).split())
+    to = str(to).strip()
     m["Reply-To"] = FROM
     m["List-Unsubscribe"] = unsub
     m.set_content(body)

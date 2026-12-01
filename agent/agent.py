@@ -77,7 +77,7 @@ def act_draft():
     n = 0
     if not llm.enabled():
         pass
-    for row in db.q("""select l.id,l.name,l.vertical,l.website,l.notes from agt_leads l
+    for row in db.q("""select l.id,l.name,l.domain,l.email,l.email_hash,l.city,l.vertical,l.website,l.notes from agt_leads l
                        where l.status='queued' and not exists (select 1 from agt_msgs m where m.lead_id=l.id)
                        order by l.id limit 8"""):
         s, b = draft.generate(row, 1)

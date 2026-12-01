@@ -22,7 +22,7 @@ export function registerPayments(
   app: FastifyInstance,
   prisma: PrismaClient
 ) {
-  app.post<{ Body: { plan: keyof typeof PLANS; coupon?: string } }>(
+  app.post<{ Body: { plan: keyof typeof PLANS; coupon?: string; coupon?: string } }>(
     '/v1/orders',
     async (req, reply) => {
       const plan = PLANS[req.body?.plan];

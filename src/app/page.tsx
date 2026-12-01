@@ -21,7 +21,6 @@ function Logo() {
     </svg>
   );
 }
-
 function App() {
   const params = useSearchParams();
   const ref = params.get('ref')?.trim() || '';

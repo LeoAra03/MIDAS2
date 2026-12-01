@@ -2,11 +2,12 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'FILEKIT — PDF más ligero, sin complicaciones',
-  description: 'Comprime un PDF de forma privada. Tu archivo se procesa en una cola aislada y se borra automáticamente.',
+  title: 'MIDAS Technologies · Operación, Automatización y Cumplimiento',
+  description:
+    'Procesamiento documental autónomo, agentes operativos con IA y diagnósticos de seguridad y cumplimiento Ley 21.719.',
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="es">
       <body>{children}</body>

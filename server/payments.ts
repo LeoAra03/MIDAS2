@@ -11,6 +11,8 @@ export const PLANS = {
   suelto: { maxFiles: 20, priceClp: 4990, title: '20 PDF' },
   lote: { maxFiles: 100, priceClp: 9990, title: '100 PDF' },
   express: { maxFiles: 100, priceClp: 14990, title: 'VIP' },
+  diagnostico: { maxFiles: 1, priceClp: 120000, title: 'Diagnóstico Seguridad & Ley 21.719' },
+  agente: { maxFiles: 1, priceClp: 350000, title: 'Agente IA Operativo (MIDAS Labs)' },
 } as const;
 
 function orderToken(id: string, ref: string) {
@@ -22,7 +24,7 @@ export function registerPayments(
   app: FastifyInstance,
   prisma: PrismaClient
 ) {
-  app.post<{ Body: { plan: keyof typeof PLANS; coupon?: string; coupon?: string } }>(
+  app.post<{ Body: { plan: keyof typeof PLANS; coupon?: string } }>(
     '/v1/orders',
     async (req, reply) => {
       const plan = PLANS[req.body?.plan];

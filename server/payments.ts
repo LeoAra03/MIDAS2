@@ -22,7 +22,7 @@ export function registerPayments(
   app: FastifyInstance,
   prisma: PrismaClient
 ) {
-  app.post<{ Body: { plan: keyof typeof PLANS } }>(
+  app.post<{ Body: { plan: keyof typeof PLANS; coupon?: string } }>(
     '/v1/orders',
     async (req, reply) => {
       const plan = PLANS[req.body?.plan];
@@ -31,8 +31,8 @@ export function registerPayments(
         data: {
           publicRef: crypto.randomBytes(16).toString('hex'),
           plan: req.body.plan,
-          maxFiles: plan.maxFiles,
-          priceClp: plan.priceClp,
+          maxFiles: (process.env.TEST_PROMO_CODE && req.body?.coupon === process.env.TEST_PROMO_CODE) ? 2 : plan.maxFiles,
+          priceClp: (process.env.TEST_PROMO_CODE && req.body?.coupon === process.env.TEST_PROMO_CODE) ? Number(process.env.TEST_PROMO_CLP || 100) : plan.priceClp,
           expiresAt: new Date(Date.now() + 86_400_000),
         },
       });
@@ -45,7 +45,7 @@ export function registerPayments(
         body: JSON.stringify({
           items: [{
             id: o.plan, title: plan.title, quantity: 1,
-            currency_id: 'CLP', unit_price: plan.priceClp,
+            currency_id: 'CLP', unit_price: o.priceClp,
           }],
           external_reference: o.id,
           notification_url: `${BASE}/v1/webhooks/mp`,

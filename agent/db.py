@@ -1,7 +1,12 @@
 import os
+import threading
+import time
+
 import psycopg
 
 DSN = os.environ["DATABASE_URL"]
+_lock = threading.Lock()
+_conn = None
 
 SCHEMA = """
 create table if not exists agt_settings(k text primary key, v text);
@@ -19,24 +24,39 @@ create table if not exists agt_runs(id serial primary key, started_at timestampt
  finished_at timestamptz, summary text);
 """
 
-def conn():
-    return psycopg.connect(DSN, autocommit=True, connect_timeout=10)
+def _c():
+    global _conn
+    if _conn is not None and not _conn.closed:
+        return _conn
+    for _ in range(8):
+        try:
+            _conn = psycopg.connect(DSN, autocommit=True, connect_timeout=10)
+            return _conn
+        except Exception:
+            time.sleep(2)
+    raise RuntimeError("postgres no disponible")
+
+def _run(sql, args=()):
+    global _conn
+    with _lock:
+        try:
+            return _c().execute(sql, args)
+        except Exception:
+            _conn = None
+            return _c().execute(sql, args)
 
 def init():
-    with conn() as c:
-        c.execute(SCHEMA)
+    _run(SCHEMA)
 
 def q(sql, args=()):
-    with conn() as c:
-        return c.execute(sql, args).fetchall()
+    return _run(sql, args).fetchall()
 
 def one(sql, args=()):
     r = q(sql, args)
     return r[0] if r else None
 
 def ex(sql, args=()):
-    with conn() as c:
-        c.execute(sql, args)
+    _run(sql, args)
 
 def setting(k, d=""):
     r = one("select v from agt_settings where k=%s", (k,))

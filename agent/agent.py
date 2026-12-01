@@ -1,5 +1,6 @@
 import datetime
 import hashlib
+import time
 import json
 import os
 import re
@@ -10,7 +11,8 @@ import llm
 import mail
 import sources
 
-CAP = int(os.environ.get("DAILY_CAP", "20"))
+CAP = int(os.environ.get("DAILY_CAP", "15"))
+GAP = float(os.environ.get("SEND_GAP", "6"))
 AREAS = [a for a in os.environ.get("AGENT_AREAS", "madrid,cdmx,bogota,buenosaires").split(",") if a]
 VERTS = [v for v in os.environ.get("AGENT_VERTS", "dentista,contador,abogado").split(",") if v]
 
@@ -72,15 +74,20 @@ def act_enrich():
 
 def act_draft():
     n = 0
+    if not llm.enabled():
+        pass
     for row in db.q("""select l.id,l.name,l.vertical,l.website,l.notes from agt_leads l
                        where l.status='queued' and not exists (select 1 from agt_msgs m where m.lead_id=l.id)
                        order by l.id limit 8"""):
         s, b = draft.generate(row, 1)
         db.ex("insert into agt_msgs(lead_id,step,subject,body) values(%s,1,%s,%s)", (row[0], s, b))
         n += 1
+        time.sleep(2)
     return f"{n} borradores"
 
 def act_send():
+    if not mail.ready():
+        return "sin SMTP configurado"
     sent = db.one("select count(*) from agt_msgs where status='sent' and sent_at::date=current_date")[0]
     room = CAP - sent
     if room <= 0:
@@ -93,8 +100,11 @@ def act_send():
             db.ex("update agt_msgs set status='sent',sent_at=now() where id=%s", (row[0],))
             db.ex("update agt_leads set status='sent',sent_at=now(),touches=1 where id=%s", (row[1],))
             n += 1
+            time.sleep(GAP)
         else:
             db.ex("update agt_msgs set error=%s where id=%s", (err, row[0]))
+            if "402" in err or "429" in err:
+                break
     return f"{n} enviados"
 
 def act_followups():

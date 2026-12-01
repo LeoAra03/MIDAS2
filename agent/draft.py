@@ -40,7 +40,7 @@ def generate(lead, step=1):
               "sin emojis, sin sonar a plantilla. Mantén el enlace y la línea de BAJA.\n\n"
               f"Empresa: {lead[1]} ({lead[7]})\nCorreo base:\n{body}\n\n"
               'Devuelve JSON: {"subject":"...","body":"..."}')
-    obj = llm.json_obj(llm.chat([{"role": "user", "content": prompt}], 500))
+    obj = llm.json_obj(llm.chat([{"role": "user", "content": prompt}], 900))
     if obj and obj.get("subject") and obj.get("body"):
         return obj["subject"][:120], obj["body"]
     return subj, body

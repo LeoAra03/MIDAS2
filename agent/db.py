@@ -4,7 +4,7 @@ import time
 
 import psycopg
 
-DSN = os.environ["DATABASE_URL"]
+DSN = os.environ["DATABASE_URL"].split("?")[0]
 _lock = threading.Lock()
 _conn = None
 

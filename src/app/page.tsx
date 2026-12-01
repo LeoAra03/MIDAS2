@@ -7,10 +7,15 @@ type Pillar = 'docs' | 'labs' | 'security';
 interface Item { id:string; planKey:string; pillar:Pillar; badge:string; name:string; price:string; desc:string; cta:string }
 
 const ITEMS: Item[] = [
-  { id:'suelto', planKey:'suelto', pillar:'docs', badge:'AUTÓNOMO · 20 ARCHIVOS', name:'Pack Compresión PDF (20 documentos)', price:'$5 USD', desc:'Reduce el peso de expedientes, balances y contratos sin perder nitidez. Borrado automático en 24 h.', cta:'Comprar pack' },
-  { id:'lote', planKey:'lote', pillar:'docs', badge:'ALTO VOLUMEN · 100 ARCHIVOS', name:'Pack Empresa / Estudio Contable (100 documentos)', price:'$19 USD', desc:'Procesamiento masivo de expedientes mensuales con enlaces firmados y eliminación a las 24 horas.', cta:'Comprar lote' },
-  { id:'diagnostico', planKey:'diagnostico', pillar:'security', badge:'MIDAS SECURITY · TIER 4-5', name:'Diagnóstico de Seguridad Web & Cumplimiento', price:'$120 USD', desc:'Auditoría de TLS, cabeceras HTTP, SPF/DMARC, exposición de superficie y brechas de datos personales.', cta:'Iniciar diagnóstico' },
-  { id:'agente', planKey:'agente', pillar:'labs', badge:'MIDAS LABS · TIER 3', name:'Agente IA Operativo para Atención y Gestión', price:'$350 USD', desc:'Implementación llave en mano: clasificación documental, agenda y flujos internos automatizados.', cta:'Solicitar implementación' },
+  { id:'p05', planKey:'p05', pillar:'docs', badge:'ENTRADA · 20 ARCHIVOS', name:'Pack Compresión PDF (20 documentos)', price:'$5 USD', desc:'Reduce el peso de expedientes, balances y contratos sin perder nitidez. Borrado automático en 24 h.', cta:'Comprar pack' },
+  { id:'p29', planKey:'p29', pillar:'security', badge:'EXPRESS · 24 H', name:'Auditoría Express de un Flujo', price:'$29 USD', desc:'Revisión de un proceso puntual: cuello de botella, riesgo y plan de corrección en una página.', cta:'Auditar flujo' },
+  { id:'p49', planKey:'p49', pillar:'docs', badge:'WEB · 72 H', name:'Landing de una Sección', price:'$49 USD', desc:'Página de captación rápida, responsive, con formulario y analítica básica.', cta:'Contratar landing' },
+  { id:'p79', planKey:'p79', pillar:'labs', badge:'AUTOMATIZACIÓN · 1 FLUJO', name:'Automatización Simple (n8n / Make)', price:'$79 USD', desc:'Un flujo que conecta tus herramientas y elimina trabajo manual repetitivo.', cta:'Automatizar' },
+  { id:'p120', planKey:'p120', pillar:'security', badge:'MIDAS SECURITY · 48 H', name:'Diagnóstico Técnico y Cumplimiento (6 puntos)', price:'$120 USD', desc:'TLS, cabeceras, SPF/DMARC, superficie expuesta, brechas de datos y plan priorizado.', cta:'Iniciar diagnóstico' },
+  { id:'p190', planKey:'p190', pillar:'labs', badge:'MIDAS LABS · ATENCIÓN', name:'Agente de Atención WhatsApp / Telegram', price:'$190 USD', desc:'Asistente que responde, clasifica consultas y deriva a humano con contexto.', cta:'Implementar agente' },
+  { id:'p350', planKey:'p350', pillar:'labs', badge:'MIDAS LABS · LLAVE EN MANO', name:'Implementación de Agente Completa', price:'$350 USD', desc:'Agente operativo con base documental, agenda y flujos internos integrados.', cta:'Solicitar implementación' },
+  { id:'p450', planKey:'p450', pillar:'labs', badge:'DATOS · PIPELINE', name:'Scraping y Pipeline de Datos', price:'$450 USD', desc:'Extracción programada, normalización y entrega en base o CSV con monitoreo.', cta:'Construir pipeline' },
+  { id:'p690', planKey:'p690', pillar:'labs', badge:'SISTEMA COMPLETO', name:'Sistema Completo: web + pagos + agente', price:'$690 USD', desc:'Sitio, checkout y agente funcionando juntos, con despliegue y traspaso.', cta:'Contratar sistema' },
 ];
 
 const Ico = ({ d }: { d: string }) => (
@@ -38,6 +43,7 @@ function App() {
   const [jState, setJState] = useState<'idle'|'uploading'|'processing'|'done'|'error'>('idle');
   const [jMsg, setJMsg] = useState('');
   const [pct, setPct] = useState(0);
+  const [usdt, setUsdt] = useState<{address:string;memo:string;usd:number}|null>(null);
   const [dl, setDl] = useState('');
   const [modal, setModal] = useState<Item|null>(null);
   const [coupon, setCoupon] = useState('');
@@ -81,14 +87,16 @@ function App() {
     } catch { setJState('error'); setJMsg('Error de red.'); setPct(0); }
   }
 
-  async function checkout(e: React.FormEvent) {
-    e.preventDefault(); if (!modal) return;
-    setBuying(true); setErr('');
+  async function pay(provider: string) {
+    if (!modal) return;
+    setBuying(true); setErr(''); setUsdt(null);
     try {
-      const r = await fetch('/v1/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plan: modal.planKey, coupon: coupon.trim() || undefined }) });
+      const r = await fetch('/v1/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ product: modal.planKey, provider, coupon: coupon.trim() || undefined }) });
       const d = await r.json().catch(() => ({}));
-      const u = d.init_point || d.initPoint;
-      if (r.ok && u) { window.location.href = u; return; }
+      if (!r.ok) { setErr(provider === 'usdt' ? 'USDT no habilitado todavía.' : 'No se pudo iniciar el pago.'); return; }
+      if (provider === 'usdt') { setUsdt({ address: d.address, memo: d.memo, usd: d.usd }); return; }
+      const u = d.url || d.init_point || d.initPoint;
+      if (u) { window.location.href = u; return; }
       setErr('No se pudo iniciar el pago.');
     } catch { setErr('Error de conexión.'); } finally { setBuying(false); }
   }
@@ -98,7 +106,7 @@ function App() {
         <div className="wrap topbar-inner">
           <Link href="/" className="brand"><Logo /><span className="brand-title">MIDAS</span></Link>
           <nav className="nav"><a href="#docs">MIDAS Docs</a><a href="#labs">MIDAS Labs</a><a href="#security">MIDAS Security</a><a href="#catalogo">Catálogo</a><a href="#soporte">Soporte Global</a></nav>
-          <button type="button" className="btn-outline" onClick={() => { setModal(ITEMS[2]); setErr(''); }}>Iniciar Diagnóstico</button>
+          <button type="button" className="btn-outline" onClick={() => { setModal(ITEMS[4]); setErr(''); }}>Iniciar Diagnóstico</button>
         </div>
       </header>
       <main className="wrap">
@@ -134,7 +142,7 @@ function App() {
             <h1>TRANSFORMA LA OPERACIÓN Y LA SEGURIDAD DE TU EMPRESA</h1>
             <p className="lead">Automatización con IA, procesamiento masivo de archivos y ciberseguridad avanzada a nivel global. Sin instalación, 100% seguro y confidencial.</p>
             <div className="hero-actions">
-              <button type="button" className="btn-gold" onClick={() => { setModal(ITEMS[2]); setErr(''); }}>Obtener Diagnóstico Express</button>
+              <button type="button" className="btn-gold" onClick={() => { setModal(ITEMS[4]); setErr(''); }}>Obtener Diagnóstico Express</button>
               <a href="#catalogo" className="btn-outline">Ver Catálogo</a>
             </div>
           </div>
@@ -160,6 +168,23 @@ function App() {
             ))}
           </div>
         </section>
+        <section id="proceso" className="section">
+          <div className="section-head"><h2>Cómo se contrata</h2><p>Sin reuniones obligatorias. Alcance cerrado, entregables escritos y pago antes de iniciar.</p></div>
+          <div style={{ display:'grid', gap:12, gridTemplateColumns:'repeat(auto-fit,minmax(220px,1fr))' }}>
+            <div className="card"><div><span className="badge">PASO 1</span><h3>Elegís y pagás</h3><p>Seleccionás el servicio, pagás con PayPal o USDT y recibís un código de pedido.</p></div></div>
+            <div className="card"><div><span className="badge">PASO 2</span><h3>Alcance por escrito</h3><p>Confirmamos por correo qué entra y qué no. Si el alcance no cierra, devolución del 100%.</p></div></div>
+            <div className="card"><div><span className="badge">PASO 3</span><h3>Entrega verificable</h3><p>Informe o sistema entregado con evidencia reproducible y 7 días de ajustes.</p></div></div>
+          </div>
+        </section>
+        <section id="confianza" className="section">
+          <div className="section-head"><h2>Garantías</h2><p>Lo que respalda el pago.</p></div>
+          <ul style={{ lineHeight:1.9, fontSize:14, color:'#b9c4d1', paddingLeft:18 }}>
+            <li>Devolución total si el alcance no se puede cumplir.</li>
+            <li>Borrado de archivos a las 24 h, sin copias de respaldo.</li>
+            <li>Informe con hallazgos y evidencia reproducible.</li>
+            <li>Precio en USD, sin recargo por país.</li>
+          </ul>
+        </section>
         <section id="soporte" className="section">
           <div className="section-head"><h2>Soporte Global</h2><p>Atención asíncrona en español e inglés, 7 días. Respuesta bajo 12 horas hábiles.</p></div>
           <a className="btn-outline" href="mailto:hola@midas-leoara.duckdns.org">hola@midas-leoara.duckdns.org</a>
@@ -170,13 +195,26 @@ function App() {
         <div className="backdrop" onClick={() => setModal(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <span className="badge">{modal.price}</span><h3 style={{ marginTop:10, fontSize:17 }}>{modal.name}</h3>
-            <p style={{ marginTop:8, fontSize:13, color:'#8b98a8' }}>Serás redirigido al checkout seguro para completar el pago.</p>
-            <form onSubmit={checkout}>
+            <p style={{ marginTop:8, fontSize:13, color:'#8b98a8' }}>Elegí el medio de pago. El pedido queda reservado 24 h con un código de referencia.</p>
+            <form onSubmit={(e) => { e.preventDefault(); pay('paypal'); }}>
               <div className="field"><label>Código de cupón (opcional)</label><input type="text" value={coupon} onChange={(e) => setCoupon(e.target.value)} placeholder="Opcional" /></div>
               {err && <p style={{ marginTop:12, fontSize:13, color:'#f87171' }}>{err}</p>}
-              <div style={{ marginTop:18, display:'flex', justifyContent:'flex-end', gap:10 }}>
-                <button type="button" className="btn-outline" onClick={() => setModal(null)}>Cancelar</button>
-                <button type="submit" className="btn-gold" disabled={buying}>{buying ? 'Conectando...' : 'Pagar ahora'}</button>
+              {usdt ? (
+                <div style={{ marginTop:14, padding:12, border:'1px solid #2a3442', borderRadius:8, fontSize:13 }}>
+                  <p>Envía <b>{usdt.usd} USDT</b> por red TRC-20 a:</p>
+                  <code style={{ display:'block', wordBreak:'break-all', margin:'8px 0', color:'#F5D76E' }}>{usdt.address}</code>
+                  <p>Memo obligatorio: <b>{usdt.memo}</b></p>
+                  <p style={{ color:'#8b98a8', marginTop:6 }}>Avisá a hola@midas-leoara.duckdns.org con el memo. Entrega bajo 12 h.</p>
+                </div>
+              ) : (
+                <div style={{ marginTop:18, display:'grid', gap:8 }}>
+                  <button type="submit" className="btn-gold" disabled={buying}>{buying ? 'Conectando...' : 'Pagar ' + modal.price + ' con PayPal'}</button>
+                  <button type="button" className="btn-outline" disabled={buying} onClick={() => pay('usdt')}>Pagar con USDT (TRC-20)</button>
+                  <button type="button" className="btn-outline" disabled={buying} onClick={() => pay('mp')}>Pagar en CLP (MercadoPago)</button>
+                </div>
+              )}
+              <div style={{ marginTop:12, textAlign:'right' }}>
+                <button type="button" className="btn-outline" onClick={() => setModal(null)}>Cerrar</button>
               </div>
             </form>
           </div>

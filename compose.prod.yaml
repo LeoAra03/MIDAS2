@@ -31,7 +31,7 @@ services:
     networks: [private]
     restart: unless-stopped
   worker:
-    image: ghcr.io/leoara03/midas-worker:latest
+    image: ghcr.io/leoara03/midas-api:latest
     command: ["npm","run","worker"]
     env_file: [.env.prod]
     environment: { NODE_OPTIONS: --max-old-space-size=112, NODE_ENV: production, WORKER_CONCURRENCY: "1", QUEUE_RATE_MAX: "2" }
@@ -54,7 +54,7 @@ services:
     image: caddy:2-alpine
     env_file: [.env.prod]
     ports: ["80:80","443:443","443:443/udp"]
-    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro, caddydata:/data, caddyconfig:/config]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro","/opt/site:/srv:ro","caddydata:/data","caddyconfig:/config"]
     depends_on: [api, web]
     mem_limit: 48m
     networks: [private, public]

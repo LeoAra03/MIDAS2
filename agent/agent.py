@@ -41,6 +41,11 @@ def plan():
                     {"role": "user", "content": json.dumps({"estado": c, "tope_diario": CAP})}], 120)
     acts = llm.json_list(raw) or []
     acts = [a for a in acts if a in ("source", "enrich", "draft", "send", "followups", "scan")]
+    if c["nuevos"] + c["listos"] < CAP and "source" not in acts:
+        acts.insert(0, "source")
+    for a in ("enrich", "draft", "send", "followups", "scan"):
+        if a not in acts:
+            acts.append(a)
     return acts or ["enrich", "draft", "send", "scan"]
 
 def act_source():

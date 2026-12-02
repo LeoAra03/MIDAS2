@@ -6,6 +6,7 @@ const MP = 'https://api.mercadopago.com';
 const TOKEN = process.env.MP_ACCESS_TOKEN ?? '';
 const SECRET = process.env.MP_SIGNATURE_SECRET ?? '';
 const BASE = process.env.PUBLIC_BASE_URL ?? '';
+const ALIAS: Record<string,string> = { suelto:'p05', lote:'p29', express:'p79', diagnostico:'p120', agente:'p350' };
 const PP_DEF = process.env.PAYPAL_DEFAULT ?? '';
 const USDT = process.env.USDT_ADDRESS ?? '';
 
@@ -25,7 +26,8 @@ export const PRODUCTS: Record<string, { usd: number; clp: number; maxFiles: numb
 };
 export function registerPayments(app: FastifyInstance, prisma: PrismaClient) {
   app.post<{ Body: { plan?: string; provider?: string } }>('/v1/orders', async (req, reply) => {
-    const k = String(req.body?.plan ?? 'p120').toLowerCase();
+    let k = String(req.body?.plan ?? 'p120').toLowerCase();
+    k = ALIAS[k] ?? k;
     const prov = String(req.body?.provider ?? 'paypal').toLowerCase();
     const prod = PRODUCTS[k];
     if (!prod) return reply.code(400).send({ error: 'PLAN' });

@@ -1,7 +1,7 @@
 """LLM con cadena de respaldos OpenAI-compatibles; degrada a plantilla."""
 import json, os, random, time, urllib.request
-TIMEOUT=int(os.environ.get("LLM_TIMEOUT","45"))
-MAX_TRY=int(os.environ.get("LLM_MAX_TRY","2"))
+TIMEOUT=int(os.environ.get("LLM_TIMEOUT","12"))
+MAX_TRY=int(os.environ.get("LLM_MAX_TRY","1"))
 COOL=int(os.environ.get("LLM_COOLDOWN","900"))
 DEF=("https://text.pollinations.ai/openai|openai-fast|,"
 "https://g4f.space/api/groq|openai/gpt-oss-120b|,"
@@ -36,6 +36,7 @@ def chat(msgs,max_tokens=900,temperature=0.6):
         try:
             t=_call(b,m,k,msgs,max_tokens,temperature)
             if t: return t
+            _bad[b]=time.time()+COOL
         except Exception: _bad[b]=time.time()+COOL
     return ""
 def _cut(t,a,b):

@@ -1,0 +1,27 @@
+import json, os, smtplib, ssl, urllib.request
+from email.message import EmailMessage
+g = os.environ.get
+HOST, PORT, USER, PASS = g("SMTP_HOST",""), int(g("SMTP_PORT","587")), g("SMTP_USER",""), g("SMTP_PASS","")
+FROM, NAME, SITE = g("SENDER_EMAIL","") or USER, g("SENDER_NAME","MIDAS"), g("SITE_URL","")
+BREVO = g("BREVO_API_KEY") or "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"
+def ready(): return bool(FROM) and bool(BREVO or (HOST and USER and PASS))
+def send(to, subject, body):
+    to, subject = str(to).strip(), " ".join(str(subject).split())
+    unsub = f"<{SITE}/?baja=1>, <mailto:{FROM}?subject=BAJA>"
+    if BREVO:
+        p = {"sender":{"name":NAME,"email":FROM},"to":[{"email":to}],"subject":subject,"textContent":body,"headers":{"List-Unsubscribe":unsub}}
+        r = urllib.request.Request("https://api.brevo.com/v3/smtp/email", data=json.dumps(p).encode(), headers={"Content-Type":"application/json","api-key":BREVO})
+        try:
+            with urllib.request.urlopen(r, timeout=15) as res: return (200 <= res.status < 300), ""
+        except Exception as e: return False, str(e)[:160]
+    m = EmailMessage()
+    m["From"], m["To"], m["Subject"], m["List-Unsubscribe"] = f"{NAME} <{FROM}>", to, subject, unsub
+    m.set_content(body)
+    err = ""
+    for pt in ([2525, PORT] if PORT == 587 else [PORT]):
+        try:
+            with smtplib.SMTP(HOST, pt, timeout=12) as s:
+                s.starttls(context=ssl.create_default_context()); s.login(USER, PASS); s.send_message(m)
+            return True, ""
+        except Exception as e: err = str(e)[:160]
+    return False, err

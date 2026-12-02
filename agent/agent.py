@@ -95,15 +95,17 @@ def act_send():
         return "tope diario alcanzado"
     n = 0
     for row in db.q("""select m.id,l.id,l.email,m.subject,m.body from agt_msgs m join agt_leads l on l.id=m.lead_id
-                       where m.status='draft' and l.status='queued' order by m.id limit %s""", (room,)):
-        ok, err = mail.send(row[3], row[4], row[2])
+                       where m.status in ('draft','queued') and l.status='queued' order by m.id limit %s""", (room,)):
+        ok, err = mail.send(row[2], row[3], row[4])
         if ok:
             db.ex("update agt_msgs set status='sent',sent_at=now() where id=%s", (row[0],))
             db.ex("update agt_leads set status='sent',sent_at=now(),touches=1 where id=%s", (row[1],))
             n += 1
             time.sleep(GAP)
         else:
-            db.ex("update agt_msgs set error=%s where id=%s", (err, row[0]))
+            db.ex("update agt_msgs set error=%s, tries=coalesce(tries,0)+1 where id=%s", (err, row[0]))
+            if db.one("select coalesce(tries,0) from agt_msgs where id=%s", (row[0],))[0] >= 3:
+                db.ex("update agt_msgs set status='failed' where id=%s", (row[0],))
             if "402" in err or "429" in err:
                 break
     return f"{n} enviados"
@@ -115,7 +117,9 @@ def act_followups():
               where l.status='sent' and l.touches=%s and l.replied_at is null and not l.unsub
               and l.sent_at < now() - interval '{dias} days' order by l.id limit 10""", (step - 1,)):
             s, b = draft.generate(row, step)
-            ok, _ = mail.send(row[5], s, b)
+            ok, ferr = mail.send(row[5], s, b)
+            if not ok:
+                continue
             if ok:
                 db.ex("update agt_leads set touches=%s,sent_at=now() where id=%s", (step, row[0]))
                 n += 1

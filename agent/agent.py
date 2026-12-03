@@ -1,4 +1,5 @@
 import datetime
+import fcntl
 import hashlib
 import time
 import json
@@ -167,7 +168,11 @@ def cycle(manual=False):
     run = db.one("insert into agt_runs default values returning id")[0]
     steps = []
     try:
+        t0 = time.time()
         for act in plan():
+            if time.time() - t0 > DEADLINE:
+                steps.append("corte por tiempo")
+                break
             fn = ACTIONS.get(act)
             if not fn:
                 continue
@@ -178,3 +183,22 @@ def cycle(manual=False):
     finally:
         db.ex("update agt_runs set finished_at=now(),summary=%s where id=%s", ("\n".join(steps) or "sin acciones", run))
     return "\n".join(steps)
+
+
+DEADLINE = int(os.environ.get("CYCLE_DEADLINE", "240"))
+_orig_cycle = cycle
+
+
+def cycle(manual=False, *a, **kw):
+    _fh = open("/tmp/cycle.lock", "w")
+    try:
+        fcntl.flock(_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return "otro ciclo en curso"
+    try:
+        return _orig_cycle(manual, *a, **kw)
+    finally:
+        fcntl.flock(_fh, fcntl.LOCK_UN)
+        _fh.close()
+
+

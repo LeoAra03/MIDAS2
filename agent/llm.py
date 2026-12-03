@@ -1,3 +1,5 @@
+import requests
+import os
 """LLM con cadena de respaldos OpenAI-compatibles; degrada a plantilla."""
 import json, os, random, time, urllib.request
 TIMEOUT=int(os.environ.get("LLM_TIMEOUT","12"))
@@ -20,7 +22,24 @@ def _load():
 CADENA=_load(); _bad={}
 def enabled(): return bool(CADENA)
 def _alive(b): return _bad.get(b,0)<time.time()
+
+
 def _call(b,m,k,msgs,mt,t):
+    if b == "gemini":
+        body = {"contents": [{"role": "user" if x["role"] == "user" else "model",
+                              "parts": [{"text": x["content"]}]} for x in msgs]}
+        if mt:
+            body["generationConfig"] = {"maxOutputTokens": mt}
+        for mm in [m, os.environ.get("GEMINI_FALLBACK", "gemini-3.5-flash-lite")]:
+            try:
+                r = req.post(f"{URL[b]}/models/{mm}:generateContent", json=body,
+                             headers={"x-goog-api-key": k}, timeout=t)
+                if r.status_code == 200:
+                    return (r.json()["candidates"][0]["content"]["parts"][0]["text"] or "").strip()
+            except Exception:
+                pass
+        return ""
+
     body={"model":m,"messages":msgs,"temperature":t,"max_tokens":mt}
     if "gpt-oss" in m: body["reasoning_effort"]="low"
     h={"Content-Type":"application/json","User-Agent":"MIDAS-Agent/1.0"}
@@ -48,3 +67,13 @@ def json_obj(t): return _cut(t,"{","}") if t else None
 def json_list(t):
     v=_cut(t,"[","]") if t else None
     return v if isinstance(v,list) else None
+
+
+for _n, _d in (("KEY", {}), ("URL", {}), ("MODEL", {}), ("ORDER", [])):
+    if _n not in globals():
+        globals()[_n] = _d
+KEY.setdefault("gemini", os.environ.get("GEMINI_KEY", ""))
+URL.setdefault("gemini", "https://generativelanguage.googleapis.com/v1beta")
+MODEL.setdefault("gemini", os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"))
+if "gemini" not in ORDER:
+    ORDER.insert(0, "gemini")

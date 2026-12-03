@@ -55,3 +55,7 @@ Thumbs.db
 docker-compose.override.yml
 .env.prod
 node_modules
+
+.env
+.env.prod
+.env.prod.*

@@ -1,4 +1,4 @@
-import requests
+import urllib.request
 import os
 """LLM con cadena de respaldos OpenAI-compatibles; degrada a plantilla."""
 import json, os, random, time, urllib.request
@@ -77,3 +77,23 @@ URL.setdefault("gemini", "https://generativelanguage.googleapis.com/v1beta")
 MODEL.setdefault("gemini", os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"))
 if "gemini" not in ORDER:
     ORDER.insert(0, "gemini")
+
+
+_real_chat = chat
+def chat(msgs, mt=15, *a, **kw):
+    gk = os.environ.get("GEMINI_KEY", "")
+    if gk:
+        try:
+            txt = msgs[-1]["content"] if isinstance(msgs, list) else str(msgs)
+            body = json.dumps({"contents": [{"role": "user", "parts": [{"text": txt}]}]}).encode()
+            mod = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+            u = f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent?key={gk}"
+            req = urllib.request.Request(u, data=body, headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=mt) as r:
+                d = json.loads(r.read().decode())
+            out = d["candidates"][0]["content"]["parts"][0]["text"].strip()
+            if out:
+                return out
+        except Exception:
+            pass
+    return _real_chat(msgs, mt, *a, **kw)

@@ -88,6 +88,16 @@ jobs:
       - name: Logs en caso de fallo
         if: failure()
         run: |
+          sanitize() {
+            sed -E 's/(xkeysib|xsmtpsib|ghp_|github_pat_|APP_USR-|AKIA)[A-Za-z0-9_-]+/<redactado>/g' \
+              | tr '\n\r' '  ' | cut -c1-950
+          }
+          PS_OUT="$(docker compose -f compose.ci.yaml ps -a --format '{{.Service}}={{.State}}({{.ExitCode}})' 2>&1 | tr '\n' ' ' | cut -c1-900)"
+          printf '::error::ps-a: %s\n' "$PS_OUT"
+          for svc in test api worker postgres s3mock; do
+            LOG_OUT="$(docker compose -f compose.ci.yaml logs --no-color --tail=14 "$svc" 2>&1 | sanitize)"
+            printf '::error::%s: %s\n' "$svc" "$LOG_OUT"
+          done
           {
             echo '## Diagnóstico de integración'
             echo '```'
@@ -96,12 +106,10 @@ jobs:
             for svc in test api worker postgres redis s3mock; do
               echo "### logs: $svc"
               echo '```'
-              docker compose -f compose.ci.yaml logs --no-color --tail=60 "$svc" 2>&1 | sed -E 's/(xkeysib-[A-Za-z0-9_-]+|[A-Za-z0-9_]*KEY=)[^ ]+/<redactado>/g' | cut -c1-600
+              docker compose -f compose.ci.yaml logs --no-color --tail=60 "$svc" 2>&1 | sed -E 's/(xkeysib|xsmtpsib|ghp_|github_pat_|APP_USR-|AKIA)[A-Za-z0-9_-]+/<redactado>/g' | cut -c1-600
               echo '```'
             done
-          } > /tmp/midas-ci-summary.md
-          head -c 50000 /tmp/midas-ci-summary.md >> "$GITHUB_STEP_SUMMARY"
-          cat /tmp/midas-ci-summary.md
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Limpiar contenedores
         if: always()
         run: docker compose -f compose.ci.yaml down -v

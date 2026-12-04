@@ -7,7 +7,16 @@ import { notifyOrderEvent, opsEmail, supportEmail } from './notify';
 
 const MP_API = 'https://api.mercadopago.com';
 const EMAIL_RE = /^[^\s@]{1,80}@[^\s@]{1,120}\.[^\s@]{2,}$/;
-const REF_RE = /^MD-[A-Z0-9]{6,16}-[A-F0-9]{4}$/;
+// Acepta referencias históricas de 4 hex y las nuevas de 6 hex (24 bits aleatorios).
+const REF_RE = /^MD-[A-Z0-9]{6,16}-[A-F0-9]{4,8}$/;
+
+export function newOrderRef(now = Date.now()): string {
+  return `MD-${now.toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+}
+
+export function isValidOrderRef(ref: string): boolean {
+  return REF_RE.test(ref.trim().toUpperCase());
+}
 const ORDER_TTL_SECONDS = Number(process.env.ORDER_TTL_SECONDS ?? 86400);
 
 export function siteBase(): string {
@@ -263,8 +272,7 @@ export function registerPayments(app: FastifyInstance, prisma: PrismaClient) {
       return reply.code(503).send({ error: 'USDT_NOT_CONFIGURED' });
     }
 
-    // 24 bits aleatorios además del timestamp en base36: evita colisiones de publicRef en compras simultáneas.
-    const ref = `MD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const ref = newOrderRef();
     const base = siteBase();
     const order = await prisma.order.create({
       data: {

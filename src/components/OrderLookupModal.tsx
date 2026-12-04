@@ -21,7 +21,7 @@ export function OrderLookupModal({ onClose, onOpenOrder }: { onClose: () => void
     e.preventDefault();
     const clean = refInput.trim().toUpperCase();
     if (!/^MD-[A-Z0-9]{6,16}-[A-F0-9]{4,8}$/.test(clean)) {
-      setErr('Ingresá el código completo con formato MD-XXXXXXXX-XXXXXX (lo recibiste al crear la orden).');
+      setErr('Ingresá el código completo con formato MD-XXXXXXXX-XXXXXXXX (lo recibiste al crear la orden).');
       return;
     }
     onOpenOrder(clean);
@@ -43,7 +43,7 @@ export function OrderLookupModal({ onClose, onOpenOrder }: { onClose: () => void
         <form onSubmit={submit}>
           <div className="field">
             <label htmlFor="lookup-ref">Código de orden</label>
-            <input ref={inputRef} id="lookup-ref" className="mono" value={refInput} onChange={(e) => { setRefInput(e.target.value.toUpperCase()); setErr(''); }} placeholder="MD-XXXXXXXX-XXXX" required />
+            <input ref={inputRef} id="lookup-ref" className="mono" value={refInput} onChange={(e) => { setRefInput(e.target.value.toUpperCase()); setErr(''); }} placeholder="MD-XXXXXXXX-XXXXXX" required />
           </div>
           {err && <div className="alert err" role="alert">{err}</div>}
           <button type="submit" className="btn-gold btn-block" style={{ marginTop: 16 }}>Ver estado y entregas</button>

@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { PRODUCTS, quoteOrder, resolvePlan } from '../../server/catalog';
-import { orderAccessToken, unsubscribeSignature, verifyMpSignature, verifyUnsubscribe } from '../../server/payments';
+import { isValidOrderRef, newOrderRef, orderAccessToken, unsubscribeSignature, verifyMpSignature, verifyUnsubscribe } from '../../server/payments';
 
 const OLD_ENV = { ...process.env };
 afterEach(() => {
@@ -22,6 +22,17 @@ test('catálogo: 9 planes con precios positivos y p690 marcado como cobro total'
   assert.equal(PRODUCTS.p05.kind, 'pdf_pack');
   assert.equal(PRODUCTS.p690.usd, 690);
   assert.equal(PRODUCTS.p690.totalUpfront, true);
+});
+
+test('toda referencia generada por newOrderRef pasa isValidOrderRef y se aceptan las legadas de 4 hex', () => {
+  for (let i = 0; i < 50; i += 1) {
+    const ref = newOrderRef(1_796_500_000_000 + i);
+    assert.equal(isValidOrderRef(ref), true, ref);
+  }
+  assert.equal(new Set(Array.from({ length: 200 }, () => newOrderRef())).size, 200);
+  assert.equal(isValidOrderRef('MD-ABCD1234-A1B2'), true);
+  assert.equal(isValidOrderRef('MD-ABCD1234-A1B2C3'), true);
+  assert.equal(isValidOrderRef('MD-corta'), false);
 });
 
 test('resolvePlan acepta claves y alias históricos sin caer nunca en p120 por defecto', () => {

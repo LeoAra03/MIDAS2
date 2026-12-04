@@ -58,7 +58,7 @@ export function SupportForm({ supportEmail }: { supportEmail?: string }) {
       </div>
       <div className="field">
         <label htmlFor="sp-ref">Código de orden (si ya compraste)</label>
-        <input id="sp-ref" className="mono" value={refCode} onChange={(e) => setRefCode(e.target.value.toUpperCase())} placeholder="MD-XXXXXXXX-XXXX (opcional)" />
+        <input id="sp-ref" className="mono" value={refCode} onChange={(e) => setRefCode(e.target.value.toUpperCase())} placeholder="MD-XXXXXXXX-XXXXXX (opcional)" />
       </div>
       <div className="field">
         <label htmlFor="sp-msg">¿En qué te ayudamos? *</label>

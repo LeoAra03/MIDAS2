@@ -1,99 +1,274 @@
-import urllib.request
+"""Cliente LLM de MIDAS: Gemini oficial primero, respaldo entre modelos vigentes y autodescubrimiento.
+
+No envía datos de prospectos a proxies keyless de terceros salvo que el operador
+configure explícitamente LLM_BASE_URL + LLM_API_KEY.
+"""
+
+from __future__ import annotations
+
+import json
 import os
-"""LLM con cadena de respaldos OpenAI-compatibles; degrada a plantilla."""
-import json, os, random, time, urllib.request
-TIMEOUT=int(os.environ.get("LLM_TIMEOUT","12"))
-MAX_TRY=int(os.environ.get("LLM_MAX_TRY","1"))
-COOL=int(os.environ.get("LLM_COOLDOWN","900"))
-DEF=("https://text.pollinations.ai/openai|openai-fast|,"
-"https://g4f.space/api/groq|openai/gpt-oss-120b|,"
-"https://g4f.space/api/auto|auto|,"
-"https://g4f.space/api/gemini|models/gemini-3.5-flash-lite|,"
-"https://api.airforce/v1|gpt-oss-20b|")
-def _load():
-    out=[]
-    for it in os.environ.get("LLM_CHAIN",DEF).split(","):
-        if not it.strip(): continue
-        p=(it.split("|")+["",""])[:3]
-        out.append((p[0].rstrip("/"),p[1] or "auto",p[2]))
-    k=os.environ.get("LLM_API_KEY","").strip(); b=os.environ.get("LLM_BASE_URL","").strip()
-    if k and b: out.insert(0,(b.rstrip("/"),os.environ.get("LLM_MODEL","auto"),k))
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any
+
+TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "12"))
+MAX_TRY = max(1, int(os.environ.get("LLM_MAX_TRY", "1")))
+COOLDOWN = int(os.environ.get("LLM_COOLDOWN", "300"))
+GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+DEFAULT_FALLBACKS = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-2.5-flash-lite"]
+
+_bad_until: dict[str, float] = {}
+_discovered: list[str] = []
+_discovered_at = 0.0
+last_model = ""
+last_error = ""
+_disabled_key = ""
+
+
+def gemini_key() -> str:
+    return (os.environ.get("GEMINI_API_KEY") or os.environ.get("GEMINI_KEY") or "").strip()
+
+
+def model_chain() -> list[str]:
+    global _disabled_key
+    key = gemini_key()
+    if _disabled_key and _disabled_key != key:
+        _disabled_key = ""
+    primary = (os.environ.get("GEMINI_MODEL") or "gemini-3.8-flash").strip()
+    raw_fb = os.environ.get("GEMINI_FALLBACK") or ",".join(DEFAULT_FALLBACKS)
+    ordered = [primary, *[m.strip() for m in raw_fb.split(",") if m.strip()], *_discovered]
+    out: list[str] = []
+    for m in ordered:
+        m = m.removeprefix("models/")
+        if m and m not in out:
+            out.append(m)
     return out
-CADENA=_load(); _bad={}
-def enabled(): return bool(CADENA)
-def _alive(b): return _bad.get(b,0)<time.time()
 
 
-def _call(b,m,k,msgs,mt,t):
-    if b == "gemini":
-        body = {"contents": [{"role": "user" if x["role"] == "user" else "model",
-                              "parts": [{"text": x["content"]}]} for x in msgs]}
-        if mt:
-            body["generationConfig"] = {"maxOutputTokens": mt}
-        for mm in [m, os.environ.get("GEMINI_FALLBACK", "gemini-3.5-flash-lite")]:
-            try:
-                r = req.post(f"{URL[b]}/models/{mm}:generateContent", json=body,
-                             headers={"x-goog-api-key": k}, timeout=t)
-                if r.status_code == 200:
-                    return (r.json()["candidates"][0]["content"]["parts"][0]["text"] or "").strip()
-            except Exception:
-                pass
+def enabled() -> bool:
+    return bool((gemini_key() and gemini_key() != _disabled_key) or (os.environ.get("LLM_BASE_URL") and os.environ.get("LLM_API_KEY")))
+
+
+def _request(url: str, *, headers: dict[str, str], payload: dict[str, Any] | None = None, timeout: float = TIMEOUT) -> dict[str, Any]:
+    data = json.dumps(payload).encode() if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": "MIDAS-Agent/2.0", **headers}, method="POST" if data else "GET")
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        return json.loads(res.read().decode("utf-8", "replace"))
+
+
+def _rank_discovered(name: str) -> tuple[int, str]:
+    short = name.removeprefix("models/")
+    preferred = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
+    if short in preferred:
+        return (preferred.index(short), short)
+    penalty = 10 if ("preview" in short or "exp" in short or "image" in short or "tts" in short) else 5
+    return (penalty, short)
+
+
+def discover_models(force: bool = False) -> list[str]:
+    """Consulta /v1beta/models con la clave para recuperarse sola si un modelo se retira (404)."""
+    global _discovered, _discovered_at
+    key = gemini_key()
+    if not key:
+        return []
+    if not force and _discovered_at and time.time() - _discovered_at < 3600:
+        return _discovered
+    try:
+        url = f"{GEMINI_BASE}/models?{urllib.parse.urlencode({'pageSize': 100})}"
+        data = _request(url, headers={"x-goog-api-key": key}, timeout=min(TIMEOUT, 6))
+        names = [
+            str(m.get("name", ""))
+            for m in data.get("models", [])
+            if "generateContent" in (m.get("supportedGenerationMethods") or [])
+            and "flash" in str(m.get("name", "")).lower()
+            and "gemini-" in str(m.get("name", ""))
+        ]
+        names.sort(key=_rank_discovered)
+        _discovered = [n.removeprefix("models/") for n in names][:6]
+        _discovered_at = time.time()
+    except Exception:
+        _discovered_at = time.time() if _discovered else 0.0
+    return _discovered
+
+
+def _to_gemini_payload(msgs: list[dict[str, str]], max_tokens: int, temperature: float, json_mode: bool) -> dict[str, Any]:
+    system_parts: list[str] = []
+    contents: list[dict[str, Any]] = []
+    for msg in msgs:
+        role = str(msg.get("role", "user"))
+        text = str(msg.get("content", "")).strip()
+        if not text:
+            continue
+        if role == "system":
+            system_parts.append(text)
+            continue
+        g_role = "model" if role in ("assistant", "model") else "user"
+        if contents and contents[-1]["role"] == g_role:
+            contents[-1]["parts"].append({"text": text})
+        else:
+            contents.append({"role": g_role, "parts": [{"text": text}]})
+    if not contents:
+        contents = [{"role": "user", "parts": [{"text": "Responde de forma breve."}]}]
+    if contents[0]["role"] != "user":
+        contents.insert(0, {"role": "user", "parts": [{"text": "Continúa."}]})
+
+    gen_cfg: dict[str, Any] = {"maxOutputTokens": max(32, int(max_tokens)), "temperature": float(temperature)}
+    if json_mode:
+        gen_cfg["responseMimeType"] = "application/json"
+    payload: dict[str, Any] = {"contents": contents, "generationConfig": gen_cfg}
+    if system_parts:
+        payload["systemInstruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}
+    return payload
+
+
+def _extract_text(data: dict[str, Any]) -> str:
+    candidates = data.get("candidates") or []
+    if not candidates:
         return ""
+    parts = ((candidates[0].get("content") or {}).get("parts")) or []
+    return "".join(str(p.get("text", "")) for p in parts if "text" in p).strip()
 
-    body={"model":m,"messages":msgs,"temperature":t,"max_tokens":mt}
-    if "gpt-oss" in m: body["reasoning_effort"]="low"
-    h={"Content-Type":"application/json","User-Agent":"MIDAS-Agent/1.0"}
-    if k: h["Authorization"]="Bearer "+k
-    r=urllib.request.Request(b+"/chat/completions",data=json.dumps(body).encode(),headers=h)
-    with urllib.request.urlopen(r,timeout=TIMEOUT) as x: d=json.load(x)
-    return (d["choices"][0]["message"].get("content") or "").strip()
-def chat(msgs,max_tokens=900,temperature=0.6):
-    v=[p for p in CADENA if _alive(p[0])]
-    if not v: return ""
-    random.shuffle(v)
-    for b,m,k in v[:MAX_TRY]:
+
+def _gemini_once(model: str, msgs: list[dict[str, str]], max_tokens: int, temperature: float, json_mode: bool, timeout: float) -> str:
+    global _disabled_key
+    key = gemini_key()
+    url = f"{GEMINI_BASE}/models/{urllib.parse.quote(model)}:generateContent"
+    payload = _to_gemini_payload(msgs, max_tokens, temperature, json_mode)
+    try:
+        data = _request(url, headers={"x-goog-api-key": key, "Content-Type": "application/json"}, payload=payload, timeout=timeout)
+        return _extract_text(data)
+    except urllib.error.HTTPError as exc:
+        body = ""
         try:
-            t=_call(b,m,k,msgs,max_tokens,temperature)
-            if t: return t
-            _bad[b]=time.time()+COOL
-        except Exception: _bad[b]=time.time()+COOL
-    return ""
-def _cut(t,a,b):
-    i,j=t.find(a),t.rfind(b)
-    if i<0 or j<i: return None
-    try: return json.loads(t[i:j+1])
-    except Exception: return None
-def json_obj(t): return _cut(t,"{","}") if t else None
-def json_list(t):
-    v=_cut(t,"[","]") if t else None
-    return v if isinstance(v,list) else None
-
-
-for _n, _d in (("KEY", {}), ("URL", {}), ("MODEL", {}), ("ORDER", [])):
-    if _n not in globals():
-        globals()[_n] = _d
-KEY.setdefault("gemini", os.environ.get("GEMINI_KEY", ""))
-URL.setdefault("gemini", "https://generativelanguage.googleapis.com/v1beta")
-MODEL.setdefault("gemini", os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"))
-if "gemini" not in ORDER:
-    ORDER.insert(0, "gemini")
-
-
-_real_chat = chat
-def chat(msgs, mt=15, *a, **kw):
-    gk = os.environ.get("GEMINI_KEY", "")
-    if gk:
-        try:
-            txt = msgs[-1]["content"] if isinstance(msgs, list) else str(msgs)
-            body = json.dumps({"contents": [{"role": "user", "parts": [{"text": txt}]}]}).encode()
-            mod = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
-            u = f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent?key={gk}"
-            req = urllib.request.Request(u, data=body, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=mt) as r:
-                d = json.loads(r.read().decode())
-            out = d["candidates"][0]["content"]["parts"][0]["text"].strip()
-            if out:
-                return out
+            body = exc.read(400).decode("utf-8", "replace")
         except Exception:
             pass
-    return _real_chat(msgs, mt, *a, **kw)
+        if exc.code == 404:
+            discover_models(force=True)
+        if exc.code in (400, 401, 403) and "API_KEY_INVALID" in body:
+            _disabled_key = key
+        raise RuntimeError(f"gemini HTTP {exc.code}: {body[:180]}") from exc
+
+
+def _openai_compat(msgs: list[dict[str, str]], max_tokens: int, temperature: float, json_mode: bool, timeout: float) -> str:
+    base = (os.environ.get("LLM_BASE_URL") or "").strip().rstrip("/")
+    key = (os.environ.get("LLM_API_KEY") or "").strip()
+    if not base or not key:
+        return ""
+    model = (os.environ.get("LLM_MODEL") or "").strip() or "auto"
+    body: dict[str, Any] = {"model": model, "messages": msgs, "temperature": temperature, "max_tokens": max_tokens}
+    if json_mode:
+        body["response_format"] = {"type": "json_object"}
+    data = _request(
+        f"{base}/chat/completions",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        payload=body,
+        timeout=timeout,
+    )
+    return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+
+
+def chat(
+    msgs: list[dict[str, str]],
+    max_tokens: int = 700,
+    temperature: float = 0.5,
+    *,
+    json_mode: bool = False,
+    timeout: float | None = None,
+) -> str:
+    """Devuelve texto del primer modelo sano; registra last_model y last_error para observabilidad."""
+    global last_model, last_error
+    last_error = ""
+    budget = float(timeout if timeout is not None else TIMEOUT)
+    key = gemini_key()
+    now = time.time()
+    if key and key != _disabled_key:
+        models = [m for m in model_chain() if _bad_until.get(m, 0) <= now]
+        if not models:
+            models = model_chain()[:1]
+        for model in models:
+            for _attempt in range(MAX_TRY):
+                try:
+                    txt = _gemini_once(model, msgs, max_tokens, temperature, json_mode, budget)
+                    if txt:
+                        last_model = f"gemini:{model}"
+                        return txt
+                    last_error = f"gemini:{model} respuesta vacía (posible filtro de seguridad)"
+                    break
+                except Exception as exc:
+                    last_error = str(exc)[:200]
+                    if "HTTP 400" in last_error or "HTTP 401" in last_error or "HTTP 403" in last_error:
+                        _bad_until[model] = time.time() + 60
+                        break
+                    _bad_until[model] = time.time() + (COOLDOWN if "429" in last_error else 30)
+            if _disabled_key:
+                break
+
+    if os.environ.get("LLM_BASE_URL") and os.environ.get("LLM_API_KEY"):
+        try:
+            txt = _openai_compat(msgs, max_tokens, temperature, json_mode, budget)
+            if txt:
+                last_model = f"openai:{os.environ.get('LLM_MODEL', 'auto')}"
+                return txt
+        except Exception as exc:
+            last_error = str(exc)[:200]
+    return ""
+
+
+def _cut(text: str, open_ch: str, close_ch: str) -> Any:
+    if not text:
+        return None
+    clean = text.strip()
+    if clean.startswith("```"):
+        clean = clean.strip("`")
+        if clean.lower().startswith("json"):
+            clean = clean[4:].strip()
+    i, j = clean.find(open_ch), clean.rfind(close_ch)
+    if i < 0 or j < i:
+        return None
+    try:
+        return json.loads(clean[i : j + 1])
+    except (ValueError, TypeError):
+        return None
+
+
+def json_obj(text: str) -> dict[str, Any] | None:
+    val = _cut(text, "{", "}")
+    return val if isinstance(val, dict) else None
+
+
+def json_list(text: str) -> list[Any] | None:
+    val = _cut(text, "[", "]")
+    if val is None:
+        obj = json_obj(text)
+        if isinstance(obj, dict):
+            for v in obj.values():
+                if isinstance(v, list):
+                    return v
+        return None
+    return val if isinstance(val, list) else None
+
+
+def healthcheck(timeout: float = 5.0) -> dict[str, Any]:
+    key = gemini_key()
+    if not key:
+        return {"ok": False, "configured": False, "error": "GEMINI_API_KEY no configurada"}
+    if key == _disabled_key:
+        return {"ok": False, "configured": True, "error": "clave rechazada por Google (API_KEY_INVALID)"}
+    model = model_chain()[0]
+    t0 = time.time()
+    try:
+        url = f"{GEMINI_BASE}/models/{urllib.parse.quote(model)}"
+        _request(url, headers={"x-goog-api-key": key}, timeout=timeout)
+        return {"ok": True, "configured": True, "model": model, "ms": int((time.time() - t0) * 1000)}
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            found = discover_models(force=True)
+            if found:
+                return {"ok": True, "configured": True, "model": found[0], "note": f"{model} no disponible; usando {found[0]}"}
+        return {"ok": False, "configured": True, "model": model, "error": f"HTTP {exc.code}"}
+    except Exception as exc:
+        return {"ok": False, "configured": True, "model": model, "error": type(exc).__name__}

@@ -1,79 +1,162 @@
-import json
+"""Redacción de correos paso 1/2/3 con Gemini + plantillas seguras y validación de precios/claims."""
+
+from __future__ import annotations
+
 import os
+import re
+from dataclasses import dataclass
+from typing import Any
+
 import llm
+import mail
+import prompts
 
-SITE = os.environ.get("SITE_URL", "https://midas-tech.tech").rstrip("/")
+SITE = mail.SITE
 SENDER = os.environ.get("SENDER_NAME", "MIDAS Technologies")
-PACK = {"dentista": "20 PDFs por 5 USD", "clinica": "20 PDFs por 5 USD",
-        "contador": "100 PDFs por 19 USD", "abogado": "20 PDFs por 5 USD",
-        "inmobiliaria": "100 PDFs por 19 USD"}
-PAIN = {"dentista": "los presupuestos en PDF no se abren en el movil del paciente porque pesan",
-        "clinica": "los expedientes escaneados superan el limite del portal y hay que rehacerlos",
-        "contador": "las carpetas de respaldo del mes no entran en el drive que te da el cliente",
-        "abogado": "los anexos escaneados exceden el limite del juzgado y hay que partirlos",
-        "inmobiliaria": "las fichas con fotos y PDFs saturan el correo y el cliente no las abre"}
-WIN = {"dentista": "un presupuesto de 8 MB queda en 600 KB y se abre en cualquier movil",
-       "clinica": "un expediente de 40 MB queda en 2 MB sin perder la letra chica",
-       "contador": "una carpeta de 300 MB queda en 15 MB y se sube sin cortes",
-       "abogado": "un escrito de 30 MB queda en 1,5 MB con el texto intacto",
-       "inmobiliaria": "una ficha de 25 MB queda en 1 MB y entra en cualquier correo"}
+WRITER_VERSION = "writer_v3"
+ALLOWED_PRICES = {"5", "29", "49", "79", "120", "190", "350", "450", "690"}
+FORBIDDEN_CLAIMS = (
+    "soc 2 type ii",
+    "soc2 certificad",
+    "iso 27001 certificad",
+    "certificados en iso",
+    "99.99%",
+    "99,99%",
+    "100 usd a la hora",
+    "ingresos garantizados",
+    "ahorro garantizado",
+    "aes-256-gcm",
+    "authme",
+)
+VERTICAL_LABEL = {
+    "dentista": "odontología",
+    "clinica": "clínicas",
+    "contador": "contabilidad",
+    "abogado": "estudios jurídicos",
+    "inmobiliaria": "corredoras e inmobiliarias",
+}
+PAIN = {
+    "dentista": "los presupuestos y fichas con imágenes pesan demasiado para enviarlos al paciente",
+    "clinica": "los expedientes escaneados superan el límite de los portales de aseguradoras",
+    "contador": "las carpetas de balances y respaldos tributarios superan el límite de carga de los portales",
+    "abogado": "los escritos y anexos escaneados exceden el tamaño permitido por los portales judiciales",
+    "inmobiliaria": "las fichas con fotos y planos saturan el correo del cliente",
+}
+WIN = {
+    "dentista": "un presupuesto ilustrado queda liviano para abrirlo en el móvil sin perder legibilidad",
+    "clinica": "un expediente extenso se sube sin cortes manteniendo legible la letra chica",
+    "contador": "un lote de balances se entrega dentro del límite del portal sin rehacer archivos uno por uno",
+    "abogado": "un escrito con anexos entra en el límite del portal judicial manteniendo el texto legible",
+    "inmobiliaria": "una ficha con planos se envía por correo sin que rebote por tamaño",
+}
 
-S1 = """Hola {saludo}:
 
-En {empresa} {pain}.
+@dataclass
+class DraftResult:
+    subject: str
+    body: str
+    variant: str
+    prompt_version: str
+    llm_model: str
 
-Se resuelve por lote: {pack}, sin instalar nada, borrado a las 24 h. {win}.
 
-Te hago un diagnostico de 6 puntos gratis, sin tarjeta, y te digo cuanto peso podes sacar: {link}
+def _fmt(tpl: str, lead: dict[str, Any], link: str) -> str:
+    empresa = str(lead.get("name") or "tu equipo").strip()[:45]
+    vertical_raw = str(lead.get("vertical") or "contador")
+    vertical = VERTICAL_LABEL.get(vertical_raw, vertical_raw)
+    return tpl.format(empresa=empresa, vertical=vertical, link=link).strip()
 
-Te lo agendo?
-{SENDER}
 
-PD: el demo se ve en {site}/playground
-Responde BAJA y no te escribo mas."""
+def _violates_rules(subject: str, body: str, link: str) -> str:
+    low = f"{subject}\n{body}".lower()
+    for claim in FORBIDDEN_CLAIMS:
+        if claim in low:
+            return f"claim prohibido: {claim}"
+    for price in re.findall(r"(?:\$|usd\s*)(\d+)", low):
+        if price not in ALLOWED_PRICES:
+            return f"precio fuera de catálogo: {price}"
+    if link not in body:
+        return "enlace de origen ausente"
+    if "baja" not in low:
+        return "sin línea de baja"
+    words = len(body.split())
+    if words > 125 or words < 20:
+        return f"longitud fuera de rango ({words} palabras)"
+    if "!" in subject or "!" in body:
+        return "signos de exclamación"
+    return ""
 
-S2 = """{saludo}, sumo un dato concreto: {win}.
 
-El diagnostico de 6 puntos sigue abierto y no cuesta nada: {link}
+def generate(lead: dict[str, Any], step: int = 1) -> DraftResult:
+    lead_id = int(lead["id"])
+    empresa = str(lead.get("name") or "tu equipo").strip()
+    vertical = str(lead.get("vertical") or "contador")
+    spec = prompts.load_spec()
+    variant = prompts.variant_for_lead(lead_id)
+    vdef = spec["variants"].get(variant) or spec["variants"].get("A") or prompts.DEFAULT_SPEC["variants"]["A"]
+    link = f"{SITE}/?o={lead_id}&v={variant}"
+    demo_link = f"{SITE}/playground/?o={lead_id}&v={variant}"
+    unsub = mail.unsubscribe_url(str(lead.get("email") or "")) if lead.get("email") else ""
+    footer = f"\n\n{SENDER}\nSi no aplica, responde BAJA y no te escribo más." + (f"\nBaja directa: {unsub}" if unsub else "")
 
-Si no es para {empresa}, decime y no insisto."""
-
-S3 = """{saludo}, cierro el tema para no llenarte la casilla.
-
-Cuando necesites bajar el peso de los PDFs: {link}
-
-Suerte con {empresa}."""
-
-def generate(lead, step=1):
-    empresa = lead[1] or "tu equipo"
-    saludo = empresa[:45]
-    vertical = (lead[2] if len(lead) > 2 else None) or "contador"
-    link = f"{SITE}/?o={lead[0]}"
     if step == 1:
-        subj = f"{empresa[:38]}: tus PDFs pesan de mas"
-        body = S1.format(saludo=saludo, empresa=empresa, pain=PAIN.get(vertical, PAIN["contador"]),
-                         pack=PACK.get(vertical, PACK["contador"]),
-                         win=WIN.get(vertical, WIN["contador"]), link=link, site=SITE, SENDER=SENDER)
-    elif step == 2:
-        subj = "Re: " + (lead[8] if len(lead) > 8 and lead[8] else f"{empresa[:38]}: tus PDFs pesan de mas")
-        body = S2.format(saludo=saludo, empresa=empresa,
-                         win=WIN.get(vertical, WIN["contador"]), link=link)
-    else:
-        subj = f"{saludo[:38]}, cierro el tema"
-        body = S3.format(saludo=saludo, empresa=empresa, link=link)
-    if not llm.enabled():
-        return subj, body
-    prompt = ("Reescribe este correo en frio de venta B2B. Reglas: maximo 70 palabras, tono de colega "
-              "directo, espanol de Espana, sin emojis, sin exclamaciones, sin 'espero que estes bien'. "
-              "Un solo llamado a la accion, con el enlace intacto, y la linea de BAJA al final.\n\n"
-              f"Empresa: {empresa} ({vertical})\nCorreo base:\n{body}\n\n"
-              'Devuelve JSON: {"subject":"...","body":"..."}')
-    obj = llm.json_obj(llm.chat([{"role": "user", "content": prompt}], 800))
-    if obj and obj.get("subject") and obj.get("body"):
-        b = obj["body"]
-        if "BAJA" not in b:
-            b += "\nResponde BAJA y no te escribo mas."
-        if link not in b:
-            b += "\n" + link
-        return obj["subject"][:110], b
-    return subj, body
+        subj_base = _fmt(str(vdef["subject_tpl"]), lead, demo_link)[:72]
+        opening = _fmt(str(vdef["opening_tpl"]), lead, demo_link)
+        offer = _fmt(str(vdef["offer"]), lead, demo_link)
+        body_base = f"Hola, equipo de {empresa[:45]}:\n\n{opening}\n\n{offer}{footer}"
+        if not llm.enabled():
+            return DraftResult(subj_base, body_base, variant, WRITER_VERSION, "template:llm_disabled")
+
+        prompt = (
+            f"Redacta un correo frío B2B para {empresa[:60]} (rubro {vertical}, ciudad {lead.get('city') or 'su ciudad'}).\n"
+            f"Variante {variant} — hipótesis: {vdef.get('hypothesis', '')}\n"
+            f"Asunto base: {subj_base}\n"
+            f"Primer párrafo base: {opening}\n"
+            f"Oferta real permitida: {offer}\n"
+            f"Dolor típico del rubro (opcional): {PAIN.get(vertical, PAIN['contador'])}.\n"
+            "Reglas: máximo 75 palabras en el cuerpo (sin contar despedida ni baja), español neutro profesional, "
+            "sin emojis, sin signos de exclamación, sin 'espero que estés bien', sin inventar datos de la empresa, "
+            "sin mencionar certificaciones SOC 2 o ISO 27001 propias ni porcentajes de ahorro no medidos. "
+            f"Incluye exactamente este enlace: {demo_link}\n"
+            "Termina el cuerpo con la línea: Si no aplica, responde BAJA y no te escribo más.\n"
+            'Devuelve JSON estricto: {"subject":"...","body":"..."}'
+        )
+        raw = llm.chat(
+            [{"role": "system", "content": "Eres redactor B2B sobrio y preciso de MIDAS Technologies. Cumples las reglas al pie de la letra."},
+             {"role": "user", "content": prompt}],
+            650,
+            0.45,
+            json_mode=True,
+            timeout=12,
+        )
+        obj = llm.json_obj(raw) or {}
+        subject = " ".join(str(obj.get("subject") or "").split())[:72]
+        core = str(obj.get("body") or "").strip()
+        if subject and core:
+            candidate = f"{core}\n\n{SENDER}" + (f"\nBaja directa: {unsub}" if unsub else "")
+            if "baja" not in core.lower():
+                candidate = f"{core}\n\nSi no aplica, responde BAJA y no te escribo más.\n\n{SENDER}" + (f"\nBaja directa: {unsub}" if unsub else "")
+            reason = _violates_rules(subject, core, demo_link)
+            if not reason:
+                return DraftResult(subject, candidate, variant, WRITER_VERSION, llm.last_model or "gemini")
+        return DraftResult(subj_base, body_base, variant, WRITER_VERSION, "template:fallback_guard")
+
+    if step == 2:
+        win = WIN.get(vertical, WIN["contador"])
+        subj = f"Re: {_fmt(str(vdef['subject_tpl']), lead, demo_link)[:56]}"
+        body = (
+            f"Hola, equipo de {empresa[:45]}:\n\n"
+            f"Un dato concreto para su rubro: {win}.\n"
+            f"El chequeo gratuito en navegador sigue disponible sin subir archivos: {demo_link}\n"
+            f"Si no es prioridad, responde BAJA y cierro el tema.{footer}"
+        )
+        return DraftResult(subj[:78], body, variant, WRITER_VERSION, "followup_v2")
+
+    subj = f"Cierro el tema, {empresa[:38]}"
+    body = (
+        f"Hola, equipo de {empresa[:45]}:\n\n"
+        f"Cierro el tema para no llenar su casilla. Cuando necesiten optimizar PDFs o automatizar un flujo, "
+        f"el catálogo con precios cerrados está aquí: {link}\n"
+        f"Saludos.{footer}"
+    )
+    return DraftResult(subj[:78], body, variant, WRITER_VERSION, "followup_v3")

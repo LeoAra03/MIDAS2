@@ -1,36 +1,143 @@
-import json, os, smtplib, ssl, urllib.request, time
+"""Envío transaccional/prospección vía Brevo API o SMTP, con baja firmada RFC 8058."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import smtplib
+import ssl
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from email.message import EmailMessage
-g = os.environ.get
-HOST, PORT, USER, PASS = g("SMTP_HOST",""), int(g("SMTP_PORT","587")), g("SMTP_USER",""), g("SMTP_PASS","")
-FROM, NAME, SITE = g("SENDER_EMAIL","") or USER, g("SENDER_NAME","MIDAS"), g("SITE_URL","")
-BREVO = g("BREVO_API_KEY","")
-def ready(): return bool(FROM) and bool((HOST and USER and PASS) or BREVO)
-def _api(to, subject, body, unsub):
-    p = {"sender":{"name":NAME,"email":FROM},"to":[{"email":to}],"subject":subject,
-         "textContent":body,"headers":{"List-Unsubscribe":unsub}}
-    r = urllib.request.Request("https://api.brevo.com/v3/smtp/email", data=json.dumps(p).encode(),
-        headers={"Content-Type":"application/json","api-key":BREVO})
+from email.utils import formataddr
+
+HOST = os.environ.get("SMTP_HOST", "")
+PORT = int(os.environ.get("SMTP_PORT", "587"))
+USER = os.environ.get("SMTP_USER", "")
+PASS = os.environ.get("SMTP_PASS", "")
+FROM = (os.environ.get("SENDER_EMAIL", "") or USER).strip()
+NAME = os.environ.get("SENDER_NAME", "MIDAS Technologies")
+SITE = (os.environ.get("SITE_URL") or os.environ.get("PUBLIC_BASE_URL") or "https://midas-tech.duckdns.org").rstrip("/")
+REPLY_TO = os.environ.get("REPLY_TO", "").strip()
+BREVO = os.environ.get("BREVO_API_KEY", "").strip()
+
+
+def _signing_secret() -> bytes:
+    return (os.environ.get("DOWNLOAD_SIGNING_SECRET") or "local-only-filekit-download-secret-change-this").encode()
+
+
+def unsubscribe_signature(email: str) -> str:
+    """Idéntico a server/payments.ts unsubscribeSignature (HMAC-SHA256 base64url sin padding)."""
+    digest = hmac.new(_signing_secret(), f"midas-unsub:{email.strip().lower()}".encode(), hashlib.sha256).digest()
+    import base64
+
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
+def unsubscribe_url(email: str) -> str:
+    em = email.strip().lower()
+    qs = urllib.parse.urlencode({"e": em, "s": unsubscribe_signature(em)})
+    return f"{SITE}/v1/unsubscribe?{qs}"
+
+
+def ready() -> bool:
+    return bool(FROM) and bool(BREVO or (HOST and USER and PASS))
+
+
+def config_status() -> dict[str, object]:
+    return {
+        "ready": ready(),
+        "from_configured": bool(FROM),
+        "brevo_api": bool(BREVO),
+        "smtp": bool(HOST and USER and PASS),
+        "site": SITE,
+    }
+
+
+def _headers_for(to: str, variant: str = "") -> dict[str, str]:
+    unsub = unsubscribe_url(to)
+    headers = {
+        "List-Unsubscribe": f"<{unsub}>, <mailto:{FROM}?subject=BAJA>",
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    }
+    if REPLY_TO:
+        headers["Reply-To"] = REPLY_TO
+    if variant:
+        headers["X-MIDAS-Variant"] = variant
+    return headers
+
+
+def _api(to: str, subject: str, body: str, variant: str = "") -> tuple[bool, str]:
+    payload = {
+        "sender": {"name": NAME, "email": FROM},
+        "to": [{"email": to}],
+        "subject": subject,
+        "textContent": body,
+        "headers": _headers_for(to, variant),
+        "tags": ["midas-outreach", f"variant-{variant or 'na'}"],
+    }
+    if REPLY_TO:
+        payload["replyTo"] = {"email": REPLY_TO}
+    req = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json", "Accept": "application/json", "api-key": BREVO, "User-Agent": "MIDAS-Agent/2.0"},
+    )
     try:
-        with urllib.request.urlopen(r, timeout=8) as res: return (200 <= res.status < 300), ""
-    except Exception as e: return False, str(e)[:160]
-def _smtp(to, subject, body, unsub):
-    m = EmailMessage()
-    m["From"], m["To"], m["Subject"], m["List-Unsubscribe"] = f"{NAME} <{FROM}>", to, subject, unsub
-    m.set_content(body)
+        with urllib.request.urlopen(req, timeout=10) as res:
+            return (200 <= res.status < 300), ""
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = exc.read(200).decode("utf-8", "replace")
+        except Exception:
+            detail = ""
+        return False, f"brevo HTTP {exc.code}: {detail}"[:200]
+    except Exception as exc:
+        return False, f"brevo {type(exc).__name__}"[:160]
+
+
+def _smtp(to: str, subject: str, body: str, variant: str = "") -> tuple[bool, str]:
+    msg = EmailMessage()
+    msg["From"] = formataddr((NAME, FROM))
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg["Message-ID"] = f"<{int(time.time() * 1000)}.{os.getpid()}@midas-tech.duckdns.org>"
+    for k, v in _headers_for(to, variant).items():
+        msg[k] = v
+    msg.set_content(body)
     err = ""
-    for _ in range(2):
+    for attempt in range(2):
         try:
             with smtplib.SMTP(HOST, PORT, timeout=10) as s:
-                s.ehlo(); s.starttls(context=ssl.create_default_context())
-                s.login(USER, PASS); s.send_message(m)
+                s.ehlo()
+                s.starttls(context=ssl.create_default_context())
+                s.ehlo()
+                s.login(USER, PASS)
+                s.send_message(msg)
             return True, ""
-        except Exception as e:
-            err = f"{type(e).__name__}: {e}"[:160]; time.sleep(2)
+        except smtplib.SMTPAuthenticationError as exc:
+            return False, f"smtp auth: {exc.smtp_code}"[:160]
+        except Exception as exc:
+            err = f"{type(exc).__name__}: {exc}"[:160]
+            if attempt == 0:
+                time.sleep(1)
     return False, err
-def send(to, subject, body):
-    to, subject = str(to).strip(), " ".join(str(subject).split())
-    unsub = f"<{SITE}/?baja=1>, <mailto:{FROM}?subject=BAJA>"
+
+
+def send(to: str, subject: str, body: str, variant: str = "") -> tuple[bool, str]:
+    to = str(to).strip().lower()
+    subject = " ".join(str(subject).split())[:140]
+    if "@" not in to or not FROM:
+        return False, "destinatario o remitente inválido"
     if BREVO:
-        ok, err = _api(to, subject, body, unsub)
-        if ok or not (HOST and USER and PASS): return ok, err
-    return _smtp(to, subject, body, unsub)
+        ok, err = _api(to, subject, body, variant)
+        # Solo caemos a SMTP si Brevo no está disponible/red; ante 401/402/429 se respeta el error.
+        if ok or not (HOST and USER and PASS) or "HTTP 4" in err:
+            return ok, err
+    if HOST and USER and PASS:
+        return _smtp(to, subject, body, variant)
+    return False, "sin BREVO_API_KEY ni SMTP configurados"

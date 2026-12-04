@@ -1,52 +1,195 @@
-# FILEKIT — compresor PDF
+# MIDAS Technologies
 
-## Despliegue
+Plataforma operativa de **MIDAS Technologies**: procesamiento documental PDF con borrado automático a las 24 h, diagnósticos técnicos de seguridad y desarrollo de automatizaciones/agentes, con **checkout real** (MercadoPago, PayPal y USDT TRC-20), espacio de seguimiento de pedidos sin contraseña y un **agente comercial B2B** escrito en Python sobre la API oficial de Google Gemini y Brevo.
 
-- [Plan de ejecución](PLAN-EJECUCION.md)
-- [Despliegue Oracle/Docker](deploy/oracle/README.md)
-- [Cliente opcional GPU Lab](gpu-lab/README.md)
+Dominio principal objetivo: `https://midas-tech.duckdns.org` (`midas-leoara.duckdns.org` redirige con **301 permanente** conservando `?ref=`, `?o=` y `?v=`).
 
-Una herramienta propia para un único flujo: PDF → trabajo en cola → PDF comprimido → descarga → borrado. El frontend se exporta como sitio estático; Fastify atiende la API, BullMQ/Redis encola, un worker valida y ejecuta Ghostscript sin privilegios, PostgreSQL guarda los trabajos y S3Mock ofrece almacenamiento S3-compatible privado para desarrollo y pruebas.
+---
 
-## Requisitos para Windows
+## 1. Qué incluye
 
-- Docker Desktop actualizado, en modo Linux containers, con Compose v2.
-- Node.js 22 LTS y npm.
+| Pieza | Ruta | Función |
+|---|---|---|
+| Web estática (Next.js 15 export) | `src/app/`, `src/components/` | Portada, catálogo desde una sola fuente (`server/catalog.ts`), checkout con aviso explícito de cobro total en `p690`, espacio de orden (`/?ref=MD-…`), soporte real y diagnóstico PDF local de 6 puntos en `/playground/` (100% en el navegador con `pdf-lib`, sin subir archivos). |
+| API y worker (Fastify 5 + TS) | `server/` | Órdenes, cupones, webhooks firmados de MercadoPago, comprobantes PayPal/USDT, activación ops, cola BullMQ, compresión Ghostscript `/ebook` (150 dpi, nunca devuelve un PDF más pesado que el original), descarga firmada, purga por TTL/`DELETE`, `/health`, `/v1/unsubscribe` (RFC 8058) y telemetría `/v1/track/visit`. |
+| Agente comercial y `/ops` | `agent/`, `PROMPT.md` | Prospección con verificación MX por DoH (sin inventar `info@`), redacción con Gemini + fallback automático, guardarraíl de precios/copy contra el catálogo real, experimento A/B 50/50 con promoción semanal, panel `/ops/` cerrado con cookie HMAC, alertas por correo tras 2 fallos de ciclo y `selfcheck.py`. |
+| Borde TLS | `Caddyfile` | HTTPS automático, HSTS, CSP, límite de subida de 55 MB, proxy `/v1/*` → `api:4000`, `/health*` → `api:4000`, `handle_path /ops/*` → `agent:8080` y estáticos desde `/opt/site`. |
 
-Abre PowerShell en la carpeta `app`:
+### Catálogo y reglas de cobro (`server/catalog.ts`)
 
-```powershell
-npm install
-npm run build
-docker compose up --build -d postgres redis s3mock api worker
+- **MIDAS Docs**: `p05` ($5 USD / $5.000 CLP, 20 PDFs de hasta 50 MB), `p10` ($10, 50 PDFs), `p25` ($25, 150 PDFs). Activación automática con MercadoPago; ventana de 24 h desde el pago. Archivos rechazados al subir (no PDF o >50 MB) no consumen cupo.
+- **MIDAS Security**: `p120` ($120, diagnóstico 6 puntos en 48 h) y `p240` ($240, diagnóstico + remediación aplicada en 72 h).
+- **MIDAS Labs**: `p99` (landing 48 h), `p290` (automatización n8n/Make 72 h), `p350` (agente de atención 120 h) y **`p690` ($690 USD / $660.000 CLP: cobra el 100% del proyecto en un único pago, NO es seña ni suscripción)**.
+- PayPal usa enlaces de monto fijo (`PAYPAL_<PLAN>`): si un plan no tiene enlace configurado, el botón se deshabilita en vez de cobrar un monto errado. Los cupones no aplican a enlaces fijos de PayPal.
+
+---
+
+## 2. Arquitectura en el VPS (DigitalOcean `138.68.17.10`, 458 MB RAM / 8.65 GB)
+
+```text
+Internet
+   │  80 / 443 (h2, h3)
+   ▼
+Caddy ──┬── /opt/site (estático Next export, :ro)
+        ├── /v1/*, /health* ──► api (Fastify :4000) ──► PostgreSQL 16 (pgdata)
+        │                             │        └─────► S3 privado (Cloudflare R2)
+        │                             ▼
+        │                          Redis 7 (cola BullMQ) ◄── worker (Ghostscript -dSAFER, uid node)
+        └── /ops/* ───────────► agent (Python :8080, uid 10001, read_only)
+                                    ├─► Google Gemini API (x-goog-api-key)
+                                    └─► Brevo API (correo + alertas)
 ```
 
-`npm run build` genera `out/`, que es el directorio que sirve el contenedor
-`web`. Repítelo después de cualquier cambio del frontend antes de reiniciar
-ese perfil.
+- PostgreSQL y Redis **no publican puertos** al host. El agente publica `127.0.0.1:8090:8080` solo para sondeo local.
+- Memoria acotada por servicio en `compose.prod.yaml` y `compose.agent.yaml` (Postgres 140 MB con `shared_buffers=16MB`, Redis 48 MB `noeviction`, API 180 MB, worker 220 MB con concurrencia 1, agente 160 MB).
+- En esta máquina **nunca** se compila Next.js ni se corren dos builds en paralelo: el estático se compila en GitHub Actions y se copia a `/opt/site`.
 
-En otra ventana, inicia el sitio estático generado:
+---
 
-```powershell
-docker compose --profile web up -d web
+## 3. Desarrollo local y pruebas
+
+Requisitos: Node.js 22 LTS, Python 3.11+ y Docker Compose v2 (para integración).
+
+```bash
+npm ci
+npx prisma generate
+python3 -m venv .venv && .venv/bin/pip install -r agent/requirements.txt ruff==0.14.10
+
+npm run lint           # ESLint con --max-warnings=0
+npm run typecheck      # tsc --noEmit
+npm run test:unit      # catálogo, cupones, tokens HMAC y firma webhook MP
+npm run test:agent     # 17 tests Python sin red (deadlines, HMAC, A/B, migraciones)
+npx ruff check agent   # lint Python (config en pyproject.toml)
+npm run build          # export estático a out/
+npm run scan:secrets   # bloquea claves Brevo/GitHub/MP/Cloudflare/Google/AWS/DuckDNS y .env versionados
 ```
 
-Abre http://localhost:8080. API: http://localhost:4000/health. S3Mock solo está disponible dentro de la red privada de Docker. Para apagar: `docker compose --profile web down`. Los datos de trabajos y objetos persisten en volúmenes de Docker; para reiniciar el entorno manteniendo datos, usa `docker compose down`.
+### Suite de integración real (Postgres + Redis + S3Mock + Ghostscript)
 
-El primer arranque compila la imagen de servidor y aplica la migración de base de datos. No se requiere cuenta de usuario. S3Mock es un emulador de integración local; para producción, configura un servicio S3 compatible real y credenciales propias. Para probar únicamente la compilación web no hace falta Docker: `npm install` y `npm run build`.
-
-## Pruebas funcionales reales
-
-Con los contenedores `postgres`, `redis`, `s3mock`, `api` y `worker` ejecutándose, ejecuta la suite dentro de la red privada de Docker:
-
-```powershell
-docker compose --profile test run --rm test
+```bash
+docker compose -f compose.ci.yaml build api
+docker compose -f compose.ci.yaml up --no-build --abort-on-container-exit --exit-code-from test test
+docker compose -f compose.ci.yaml down -v
 ```
 
-La suite genera PDFs válidos con `pdf-lib`, los sube por HTTP al API, espera el worker Ghostscript, descarga resultados por enlace temporal y verifica la salida. Incluye la puerta de 100 trabajos, tiempo de cada compresión, token de acceso incorrecto, tipo de contenido, límite de 50 MB, fallo de PDF corrupto, expiración y borrado. El enlace firmado de descarga dura 60 segundos; los archivos expiran a las dos horas (el barrido se ejecuta cada pocos segundos).
+Ejecuta 100 PDFs reales en 5 packs de 20 (verifica SLO de procesamiento <15 s por PDF, agotamiento de cupo en el archivo 21, rechazo 413/415 sin gastar cupo, fallo estable en PDF corrupto, intake de servicios `p690`, baja firmada, `DELETE` inmediato y expiración). Los fallos se publican como anotaciones `::error` y resumen en el job de GitHub Actions.
 
-## Seguridad y alcance
+---
 
-El API valida el encabezado PDF por bytes, limita multipart a 50 MB, genera IDs y claves internas independientes del nombre original, almacena credenciales de acceso solo como hash, oculta la existencia de trabajos ante tokens incorrectos y devuelve códigos de error estables. S3Mock solo está disponible dentro de la red privada de Docker. El worker corre como usuario `node`, sin capacidades de Linux, con memoria/CPU/pids limitados, filesystem de solo lectura y `/tmp` acotado; valida que el archivo sea un PDF legible, Ghostscript recibe `-dSAFER` y no se ejecuta un shell con nombres de archivos. Una tarea dispone de 120 segundos como máximo y tres intentos totales. No se incluyen pagos, cuentas, operaciones PDF adicionales ni integraciones externas.
+## 4. CI/CD (`.github/workflows/ci.yml`)
 
-Las credenciales de `compose.yaml` son exclusivamente locales y no deben reutilizarse en despliegues. El API exige `DOWNLOAD_SIGNING_SECRET` de al menos 32 caracteres y credenciales S3 explícitas en producción. Consulta `docs/referencias.md` y `docs/keywords.md` para los límites de la validación de fase 0.
+En cada push y PR a `main`:
+1. **Escaneo de secretos** (`scripts/scan-secrets.mjs`).
+2. **Estático**: ESLint 0 warnings, `tsc --noEmit`, tests TS, Ruff y tests Python.
+3. **Build estático Next.js**: sube `out/` como artefacto `midas-site` (retención 3 días).
+4. **Integración real**: levanta Postgres 16, Redis 7, S3Mock y Ghostscript y corre la suite E2E.
+5. **Imágenes GHCR (solo `main` verde)**: publica `ghcr.io/leoara03/midas-api:{latest,sha-<sha>}` y `midas-web:{latest,sha-<sha>}` únicamente cuando build e integración pasan. La imagen del agente se construye en el VPS desde `agent/Dockerfile` (ligera, sin build de Node).
+
+> **Despliegue automático por SSH desde Actions**: el repositorio no tiene todavía los secrets de despliegue configurados (`VPS_SSH_KEY`, `VPS_HOST`, `VPS_USER`). Hasta habilitarlos, el deploy se ejecuta desde el servidor con `deploy/vps/apply.sh` (paso 5) después de mergear a `main` verde.
+
+---
+
+## 5. Despliegue y operación en el VPS
+
+### Primer despliegue o actualización desde `main` verde
+
+```bash
+ssh root@138.68.17.10
+cd /opt/app
+git fetch origin && git checkout main && git pull --ff-only origin main
+
+# 1) Si falta .env.prod: cp deploy/vps/.env.prod.example .env.prod, editar y proteger
+chmod 600 /opt/app/.env.prod
+
+# 2) Publicar el estático compilado en CI (descargado como midas-site.zip desde Actions):
+#    mkdir -p /opt/site.new && unzip -q midas-site.zip -d /opt/site.new
+#    mv /opt/site /opt/site.prev.$(date +%s) && mv /opt/site.new /opt/site
+
+# 3) Aplicación idempotente: crea /root/bak-$(date +%s)/ + pg_dump ANTES de tocar nada
+bash /opt/app/deploy/vps/apply.sh
+```
+
+`apply.sh` realiza, en orden:
+- Respaldo de configs/crontab y `pg_dump` comprimido con `gzip -t` en `/root/bak-<ts>/`.
+- `chmod 600 .env.prod` y propiedad `10001:10001` de `PROMPT.md` (para el registro semanal A/B).
+- DNS persistente en `systemd-resolved` (`/etc/systemd/resolved.conf.d/dns.conf`).
+- Actualización de IP en DuckDNS **solo si encuentra el token en el servidor**, y recarga de Caddy **únicamente cuando `dig +short midas-tech.duckdns.org` devuelve `138.68.17.10`** y `caddy validate` pasa. Verifica `200` en el dominio nuevo y `301` en el viejo.
+- `docker compose up -d`, migraciones Prisma + `agent/db.py` (índices `agt_leads(status)`, `agt_msgs(status, created_at)`, backfill seguro de `email_hash` con índice único) y retención de leads `dead` > 90 días.
+- Instala `/etc/cron.d/midas-ops`:
+  - `03:23` backup diario (`backup.sh`, rotación 7 días / máx. 14 archivos).
+  - `03:37` actualizaciones de seguridad **solo si disco < 65%** (`deploy/vps/security-updates.sh`).
+  - cada 5 min `watch.sh` (web + `/health` + disco, alerta Brevo con throttle 30 min, sin exponer claves en `ps`).
+  - `04:17` `selfcheck.py` → `/root/DIAGNOSTICO.txt`.
+- Instala `fail2ban` (sshd) y corre `apt upgrade` **solo cuando el disco está bajo el 65%**; si no, lo deja como `PENDIENTE` con el comando exacto.
+- Escribe `/root/ESTADO.txt` y añade una línea por fase en `/root/BITACORA.md` (idempotente).
+
+### Panel de operaciones `/ops/`
+
+Requiere `OPS_TOKEN` en `.env.prod` (`ALLOW_OPEN_OPS=0` por defecto). Permite ejecutar un ciclo manual con deadline de 45 s, revisar borradores (`REVIEW`), activar con un clic órdenes PayPal/USDT verificadas en Tronscan/PayPal y ver briefs de clientes y métricas A/B. Compatible con `?t=<OPS_TOKEN>` (redirige 303 a URL limpia con cookie `HttpOnly; Secure; SameSite=Lax`).
+
+---
+
+## 6. Variables de entorno
+
+Plantilla completa y comentada en [`deploy/vps/.env.prod.example`](deploy/vps/.env.prod.example). Resumen de las críticas:
+
+| Grupo | Variables | Notas |
+|---|---|---|
+| Dominio | `PRIMARY_DOMAIN`, `LEGACY_DOMAIN`, `PUBLIC_BASE_URL`, `FRONTEND_ORIGIN` | `PUBLIC_BASE_URL` se usa en webhooks MP, enlaces de baja y alertas. |
+| Datos | `PG_PASSWORD`, `DATABASE_URL`, `REDIS_URL` | `DATABASE_URL` debe usar la misma clave que `PG_PASSWORD`. |
+| S3 | `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | Bucket privado; obligatorio en producción. |
+| Firmas | `DOWNLOAD_SIGNING_SECRET` (≥32 chars), `OPS_TOKEN` | Compartidos por API y agente para tokens de orden/baja y cookie `/ops`. |
+| Pagos | `MP_ACCESS_TOKEN`, `MP_SIGNATURE_SECRET`, `PAYPAL_P05..PAYPAL_P690`, `USDT_ADDRESS`, `COUPONS_JSON` | Verificar firma `x-signature` de MP (`ts` en milisegundos). USDT solo red TRON TRC-20. |
+| Correo | `BREVO_API_KEY`, `SENDER_EMAIL`, `SUPPORT_EMAIL`, `ALERT_EMAIL`, `REPLY_TO` | Remitente verificado en Brevo; sin exponer correos personales en código. |
+| IA | `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK`, `LLM_TIMEOUT=12`, `LLM_MAX_TRY=1` | Defecto `gemini-3.8-flash` → `gemini-3.5-flash-lite` → `gemini-3.6-flash` → `gemini-2.5-flash-lite`. `2.0` apagado (jun 2026) y `2.5-flash`/`2.5-pro` redirigidos desde el 1-dic-2026. La clave viaja en header `x-goog-api-key`, nunca en URL. |
+| Agente | `CYCLE_DEADLINE=240`, `RUN_EVERY_MIN=180`, `DAILY_CAP=15`, `GUESS_INFO_EMAIL=0`, `AB_MIN_SAMPLE=40` | `flock` en `/tmp/cycle.lock` evita ciclos solapados. |
+
+---
+
+## 7. Backups y restauración
+
+- **Crear backup ahora**: `bash /opt/app/backup.sh` → `/opt/backups/db-YYYY-MM-DD-HHMMSS.sql.gz` (permisos `600`, atómico, con `flock`, verificación `gzip -t` y omisión segura si el disco ≥ 90%).
+- **Verificar restore sin tocar producción**: `bash /opt/app/deploy/vps/restore-check.sh` (restaura el último backup en `filekit_restore_check`, cuenta tablas/jobs y la elimina).
+- **Restaurar en producción (destructivo — confirmar antes de ejecutar)**:
+  ```bash
+  # 1) Congelar escritores
+  docker stop midas-api-1 midas-worker-1 midas-agent-1
+  # 2) Respaldo de seguridad del estado actual
+  bash /opt/app/backup.sh
+  # 3) Restaurar sobre una base limpia
+  BK=/opt/backups/db-YYYY-MM-DD-HHMMSS.sql.gz
+  gzip -t "$BK"
+  docker exec midas-postgres-1 dropdb -U filekit filekit
+  docker exec midas-postgres-1 createdb -U filekit filekit
+  gzip -dc "$BK" | docker exec -i midas-postgres-1 psql -v ON_ERROR_STOP=1 -U filekit -d filekit
+  # 4) Reactivar servicios
+  docker start midas-api-1 midas-worker-1 midas-agent-1
+  curl -s https://midas-tech.duckdns.org/health
+  ```
+
+---
+
+## 8. Runbook de incidentes
+
+| Síntoma | Diagnóstico | Acción |
+|---|---|---|
+| Web devuelve 502 | `docker ps`; `docker logs --tail 80 midas-caddy-1 midas-api-1` | Si `api` está caído: `cd /opt/app && docker compose --env-file .env.prod -f compose.prod.yaml up -d api worker`. Verificar `/health/live` vs `/health`. |
+| `/health` devuelve `down` | `curl -s https://midas-tech.duckdns.org/health` muestra qué chequeo falla (`postgres`, `redis`, `s3`). | Postgres/Redis: revisar `docker logs` y memoria (`free -m`, `dmesg -T | grep -i oom`). S3/R2: revisar credenciales rotadas y endpoint. |
+| Gemini caído o sin cuota | `/health` muestra `degraded: ["gemini"]`; `docker exec midas-agent-1 python -c 'import llm; print(llm.healthcheck())'` | El agente rota solo al modelo fallback. Si todos fallan por cuota/clave, rotar `GEMINI_API_KEY` en `.env.prod` y `docker restart midas-agent-1 midas-api-1`. |
+| Ciclo del agente falla 2 veces seguidas | Alerta por correo `[MIDAS]` + `docker exec midas-agent-1 python -c 'import db; print(db.qd("select * from agt_runs order by id desc limit 3"))'` | Revisar `summary` del run. Reintentar manual desde `/ops/` o `docker exec midas-agent-1 python -c 'import agent; print(agent.cycle(manual=True))'`. |
+| PDFs quedan en `queued`/`running` | `docker logs --tail 100 midas-worker-1`; uso de `/tmp` tmpfs (256 MB) | `docker restart midas-worker-1`. No subir `WORKER_CONCURRENCY` por encima de 1 en el VPS de 458 MB. |
+| Pago MercadoPago no activa la orden | `docker logs --tail 100 midas-api-1 | grep -i webhook`; consultar pago en panel MP por `external_reference=MD-…` | Si la firma falla, corregir `MP_SIGNATURE_SECRET`. Si el pago está aprobado en MP pero el webhook no llegó, activar manual en `/ops/` con el `paymentId` real de MP. |
+| Disco ≥ 75% (límite duro 90%) | `df -h`; `docker system df`; `du -sh /opt/backups /var/lib/docker/* /var/log/* 2>/dev/null | sort -h | tail` | **Seguro**: `docker image prune -f`, `docker builder prune -f`, `journalctl --vacuum-size=80M`, `apt-get clean`. **NUNCA** `docker volume prune` (borraría `pgdata`). Bajo 65%, reejecutar `deploy/vps/apply.sh` para `fail2ban` y `apt upgrade`. |
+| Renovación TLS falla en dominio nuevo | `dig +short midas-tech.duckdns.org`; `docker logs --tail 80 midas-caddy-1` | Si DuckDNS apunta a otra IP (p. ej. la IP del hogar), corregir con el token DuckDNS antes de recargar Caddy. Mientras tanto el dominio viejo sigue sirviendo. |
+
+---
+
+## 9. Seguridad y rotación de secretos (acción requerida)
+
+Este repositorio es **público**. El archivo histórico `agent/mail.py.bak` (eliminado en `a5e0f1d`) dejó una clave de **Brevo** en el historial de Git (`f727436..314792d`), y documentos operativos previos contenían tokens de MercadoPago, Cloudflare/R2, un PAT de GitHub y dirección TronLink. **Borrar el archivo no revoca las claves**:
+1. Revocar y regenerar la API/SMTP key de **Brevo**.
+2. Rotar `MP_ACCESS_TOKEN` y el secreto de webhook de **MercadoPago** (y confirmar que los cobros van a la cuenta comercial correcta, no a una cuenta personal).
+3. Rotar credenciales de **Cloudflare R2** y cualquier **PAT de GitHub** expuesto.
+4. Generar `DOWNLOAD_SIGNING_SECRET`, `OPS_TOKEN` y `PG_PASSWORD` nuevos (`openssl rand -hex 32`) si hubo exposición; al cambiar `PG_PASSWORD` actualizar también el rol en Postgres (`ALTER ROLE filekit WITH PASSWORD '…'`).
+
+Ningún secreto debe ingresarse en commits, issues, PRs, URLs ni logs de CI.

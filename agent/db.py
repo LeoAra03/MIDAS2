@@ -18,7 +18,7 @@ _conn: psycopg.Connection[Any] | None = None
 SCHEMA = """
 create table if not exists agt_settings(k text primary key, v text);
 create table if not exists agt_leads(
- id serial primary key, name text, domain text unique, email text, email_hash text unique,
+ id serial primary key, name text, domain text unique, email text, email_hash text,
  city text, country text, vertical text, website text, status text default 'new',
  score int default 0, value_usd int default 0, notes text,
  created_at timestamptz default now(), updated_at timestamptz default now(),
@@ -35,6 +35,7 @@ create table if not exists agt_suppressions(
 """
 
 MIGRATIONS = """
+alter table agt_leads add column if not exists email_hash text;
 alter table agt_leads add column if not exists updated_at timestamptz default now();
 alter table agt_leads add column if not exists enrich_tries int not null default 0;
 alter table agt_msgs add column if not exists tries int not null default 0;
@@ -101,12 +102,38 @@ def _fetch(sql: str, args: tuple[Any, ...] = (), *, dicts: bool = False) -> tupl
     return [], 0, False
 
 
+def _migrate_email_hash(cur: psycopg.Cursor[Any]) -> int:
+    """Rellena email_hash en tablas preexistentes sin chocar correos duplicados.
+
+    Mantiene el id menor de cada correo normalizado; los duplicados históricos quedan con
+    email_hash NULL y siguen cubiertos por las consultas lower(email) de baja/supresión.
+    """
+    cur.execute("select email_hash from agt_leads where email_hash is not null")
+    seen = {str(r[0]) for r in cur.fetchall()}
+    cur.execute("select id, email from agt_leads where email is not null and email_hash is null order by id")
+    updated = 0
+    for lead_id, raw_email in cur.fetchall():
+        em = str(raw_email or "").strip().lower()
+        if "@" not in em:
+            continue
+        h = email_hash(em)
+        if h in seen:
+            continue
+        cur.execute("update agt_leads set email_hash=%s where id=%s and email_hash is null", (h, lead_id))
+        seen.add(h)
+        updated += 1
+    # Índice único total (admite múltiples NULL en Postgres) para que ON CONFLICT (email_hash) infiera el índice.
+    cur.execute("create unique index if not exists idx_agt_leads_email_hash_uq on agt_leads(email_hash)")
+    return updated
+
+
 def init() -> None:
     with _lock:
         conn = _connect()
         with conn.cursor() as cur:
             cur.execute(SCHEMA)
             cur.execute(MIGRATIONS)
+            _migrate_email_hash(cur)
 
 
 def q(sql: str, args: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:

@@ -1,19 +1,74 @@
-{$DOMAIN} {
+# MIDAS Technologies — borde TLS y enrutado de producción.
+# IMPORTANTE: no recargar en el VPS hasta que `dig +short midas-tech.duckdns.org` devuelva 138.68.17.10,
+# o Let's Encrypt no podrá emitir el certificado del dominio principal.
+
+{$LEGACY_DOMAIN:midas-leoara.duckdns.org} {
+	redir https://{$PRIMARY_DOMAIN:midas-tech.duckdns.org}{uri} 301
+}
+
+{$PRIMARY_DOMAIN:midas-tech.duckdns.org} {
 	encode zstd gzip
-	root * /srv
-	@html not path /_next/* /v1/* /ops* /health
-	header @html Cache-Control "no-store, must-revalidate"
+	root * /opt/site
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Cross-Origin-Opener-Policy "same-origin-allow-popups"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://www.paypal.com https://www.mercadopago.com https://www.mercadopago.cl; frame-ancestors 'none'; upgrade-insecure-requests"
+	}
+
+	@static_next path /_next/static/*
+	header @static_next Cache-Control "public, max-age=31536000, immutable"
+
+	@brand path /brand/*
+	header @brand Cache-Control "public, max-age=604800"
+
+	@dynamic path /v1/* /health /health/live /ops /ops/*
+	header @dynamic Cache-Control "no-store"
+
+	@pages not path /_next/* /brand/* /v1/* /health /health/live /ops /ops/* /robots.txt /sitemap.xml /manifest.webmanifest
+	header @pages Cache-Control "no-store, must-revalidate"
+
+	# /ops exacto redirige a /ops/ para que los assets relativos del panel resuelvan bien.
+	@ops_root path /ops
+	redir @ops_root /ops/ 308
+
 	handle /v1/* {
+		request_body {
+			max_size 55MB
+		}
+		reverse_proxy api:4000 {
+			transport http {
+				read_timeout 180s
+			}
+		}
+	}
+
+	handle /health* {
 		reverse_proxy api:4000
 	}
-	handle /health {
-		reverse_proxy api:4000
-	}
-	handle /ops* {
+
+	# El agente corre con OPS_BASE_PATH=/ops y sirve HTML, assets y acciones bajo /ops/.
+	handle_path /ops/* {
 		reverse_proxy agent:8080
 	}
+
 	handle {
-		try_files {path} {path}.html {path}/index.html
+		try_files {path} {path}/index.html {path}.html
 		file_server
+	}
+
+	handle_errors {
+		@not_found expression `{err.status_code} == 404`
+		handle @not_found {
+			rewrite * /404.html
+			file_server {
+				status 404
+			}
+		}
 	}
 }

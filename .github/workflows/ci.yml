@@ -87,7 +87,21 @@ jobs:
         run: docker compose -f compose.ci.yaml up --no-build --abort-on-container-exit --exit-code-from test test
       - name: Logs en caso de fallo
         if: failure()
-        run: docker compose -f compose.ci.yaml logs --no-color --tail=120 api worker
+        run: |
+          {
+            echo '## Diagnóstico de integración'
+            echo '```'
+            docker compose -f compose.ci.yaml ps -a 2>&1
+            echo '```'
+            for svc in test api worker postgres redis s3mock; do
+              echo "### logs: $svc"
+              echo '```'
+              docker compose -f compose.ci.yaml logs --no-color --tail=60 "$svc" 2>&1 | sed -E 's/(xkeysib-[A-Za-z0-9_-]+|[A-Za-z0-9_]*KEY=)[^ ]+/<redactado>/g' | cut -c1-600
+              echo '```'
+            done
+          } > /tmp/midas-ci-summary.md
+          head -c 50000 /tmp/midas-ci-summary.md >> "$GITHUB_STEP_SUMMARY"
+          cat /tmp/midas-ci-summary.md
       - name: Limpiar contenedores
         if: always()
         run: docker compose -f compose.ci.yaml down -v

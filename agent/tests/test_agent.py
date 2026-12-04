@@ -298,5 +298,46 @@ class PromptsAndSelfcheckTests(unittest.TestCase):
         self.assertIsInstance(parsed["acciones"], list)
 
 
+class DbMigrationTests(unittest.TestCase):
+    def test_migrate_email_hash_backfills_existing_table_without_duplicates(self) -> None:
+        rows = [
+            {"id": 1, "email": " Ana@Empresa.com ", "email_hash": None},
+            {"id": 2, "email": "ana@empresa.com", "email_hash": None},
+            {"id": 3, "email": "sin-arroba", "email_hash": None},
+            {"id": 4, "email": "otro@empresa.com", "email_hash": db.email_hash("otro@empresa.com")},
+            {"id": 5, "email": None, "email_hash": None},
+        ]
+        statements: list[str] = []
+
+        class FakeCursor:
+            def __init__(self) -> None:
+                self._result: list[tuple] = []
+
+            def execute(self, sql: str, args: tuple = ()) -> None:
+                statements.append(sql.strip())
+                if sql.startswith("select email_hash"):
+                    self._result = [(r["email_hash"],) for r in rows if r["email_hash"] is not None]
+                elif sql.startswith("select id, email"):
+                    self._result = [(r["id"], r["email"]) for r in rows if r["email"] is not None and r["email_hash"] is None]
+                elif sql.startswith("update agt_leads set email_hash"):
+                    h, lead_id = args
+                    for r in rows:
+                        if r["id"] == lead_id and r["email_hash"] is None:
+                            r["email_hash"] = h
+                    self._result = []
+                else:
+                    self._result = []
+
+            def fetchall(self) -> list[tuple]:
+                return self._result
+
+        updated = db._migrate_email_hash(FakeCursor())  # type: ignore[arg-type]
+        self.assertEqual(updated, 1)
+        self.assertEqual(rows[0]["email_hash"], db.email_hash("ana@empresa.com"))
+        self.assertIsNone(rows[1]["email_hash"], "el duplicado no debe chocar con el índice único")
+        self.assertIsNone(rows[2]["email_hash"])
+        self.assertTrue(any("create unique index if not exists idx_agt_leads_email_hash_uq" in s for s in statements))
+
+
 if __name__ == "__main__":
     unittest.main()

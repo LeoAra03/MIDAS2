@@ -16,7 +16,7 @@
     "typecheck": "tsc --noEmit",
     "db:deploy": "prisma migrate deploy",
     "db:generate": "prisma generate",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings=0",
     "scan:secrets": "node scripts/scan-secrets.mjs",
     "test:unit": "tsx --test tests/unit/*.test.ts",
     "test:agent": "python3 -m unittest discover -s agent/tests -v"

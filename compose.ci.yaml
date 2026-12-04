@@ -1,0 +1,116 @@
+name: midas-ci
+
+x-server-env: &server-env
+  DATABASE_URL: postgresql://filekit:ci-local-only@postgres:5432/filekit?schema=public
+  REDIS_URL: redis://redis:6379
+  S3_ENDPOINT: http://s3mock:9090
+  S3_REGION: us-east-1
+  S3_BUCKET: filekit-private
+  S3_ACCESS_KEY: ci-local-access
+  S3_SECRET_KEY: ci-local-secret-key-not-for-prod
+  DOWNLOAD_SIGNING_SECRET: ci-local-download-signing-secret-0123456789abcdef
+  PUBLIC_BASE_URL: http://localhost:4000
+  PUBLIC_API_URL: http://localhost:4000
+  FRONTEND_ORIGIN: http://localhost:8080
+  OPS_TOKEN: ci-ops-token-0123456789abcdef
+  USDT_ADDRESS: TCiLocalTestAddressDoNotSendFunds123
+  PAYPAL_P05: https://www.paypal.com/ncp/payment/CI_TEST_P05
+  MP_SIGNATURE_SECRET: ci-mp-signature-secret
+  COUPONS_JSON: '{"MIDAS10":10}'
+  ALERT_EMAIL: ""
+  BREVO_API_KEY: ""
+  GEMINI_API_KEY: ""
+  JOB_TTL_SECONDS: 7200
+  CLEANUP_INTERVAL_MS: 2000
+  MAX_FILE_BYTES: 52428800
+  HEALTH_GEMINI_CACHE_MS: 1000
+
+services:
+  postgres:
+    image: postgres:16.4-alpine
+    environment:
+      POSTGRES_DB: filekit
+      POSTGRES_USER: filekit
+      POSTGRES_PASSWORD: ci-local-only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U filekit -d filekit"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [private]
+
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [private]
+
+  s3mock:
+    image: adobe/s3mock:3.12.0
+    environment:
+      initialBuckets: filekit-private
+      retainFilesOnExit: "true"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    networks: [private]
+
+  api:
+    build:
+      context: .
+      dockerfile: server.Dockerfile
+    image: midas-ci-server:local
+    command: ["sh", "-c", "npx prisma migrate deploy && npm run api"]
+    environment:
+      <<: *server-env
+      NODE_ENV: development
+      PORT: 4000
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      s3mock: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    networks: [private]
+
+  worker:
+    image: midas-ci-server:local
+    command: ["npm", "run", "worker"]
+    environment:
+      <<: *server-env
+      NODE_ENV: development
+      JOB_TIMEOUT_MS: 60000
+      WORKER_CONCURRENCY: 4
+      QUEUE_RATE_MAX: 20
+      QUEUE_RATE_DURATION_MS: 1000
+    depends_on:
+      api: { condition: service_healthy }
+    networks: [private]
+
+  test:
+    image: midas-ci-server:local
+    command: ["sh", "-c", "npm run test:integration"]
+    environment:
+      <<: *server-env
+      NODE_ENV: development
+      TEST_API_URL: http://api:4000
+    depends_on:
+      api: { condition: service_healthy }
+      worker: { condition: service_started }
+    volumes:
+      - ./tests:/workspace/tests:ro
+      - ./server:/workspace/server:ro
+    networks: [private]
+
+networks:
+  private:
+    driver: bridge

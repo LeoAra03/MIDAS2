@@ -1,0 +1,110 @@
+import crypto from 'node:crypto';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { PrismaClient } from '@prisma/client';
+import { verifyUnsubscribe } from './payments';
+
+const EMAIL_RE = /^[^\s@]{1,80}@[^\s@]{1,120}\.[^\s@]{2,}$/;
+
+function unsubPage(ok: boolean, email: string): string {
+  const title = ok ? 'Baja confirmada' : 'Enlace de baja inválido';
+  const detail = ok
+    ? `La dirección ${email.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')} quedó excluida de futuros envíos comerciales de MIDAS Technologies.`
+    : 'El enlace está incompleto o venció. Respondé BAJA al correo recibido y lo procesamos manualmente.';
+  return `<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · MIDAS</title>
+<body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#05070b;color:#f4f6f8;font:16px/1.6 system-ui,sans-serif">
+<main style="max-width:480px;padding:32px;border:1px solid rgba(212,175,55,.35);border-radius:16px;background:#0b1017">
+<h1 style="font-size:22px;margin:0 0 12px;color:#f5d76e">${title}</h1><p style="margin:0;color:#b9c4d1">${detail}</p>
+<p style="margin-top:20px"><a href="/" style="color:#f5d76e">← Volver a MIDAS Technologies</a></p></main></body></html>`;
+}
+
+async function suppressEmail(prisma: PrismaClient, emailRaw: string): Promise<void> {
+  const email = emailRaw.trim().toLowerCase();
+  if (!EMAIL_RE.test(email)) return;
+  const hash = crypto.createHash('sha256').update(email).digest('hex');
+  await prisma.$executeRaw`
+    CREATE TABLE IF NOT EXISTS agt_suppressions (
+      email_hash text PRIMARY KEY,
+      email text NOT NULL,
+      reason text NOT NULL DEFAULT 'unsubscribe',
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+  await prisma.$executeRaw`
+    INSERT INTO agt_suppressions(email_hash, email, reason)
+    VALUES (${hash}, ${email}, 'unsubscribe')
+    ON CONFLICT (email_hash) DO NOTHING
+  `;
+  await prisma.$executeRaw`
+    UPDATE agt_leads SET unsub = true, status = 'unsub'
+    WHERE lower(email) = ${email} OR email_hash = ${hash}
+  `;
+  await prisma.$executeRaw`
+    UPDATE agt_msgs SET status = 'cancelled'
+    WHERE status IN ('draft', 'queued')
+      AND lead_id IN (SELECT id FROM agt_leads WHERE lower(email) = ${email} OR email_hash = ${hash})
+  `;
+}
+
+export function registerOutreach(app: FastifyInstance, prisma: PrismaClient) {
+  const unsubHandler = async (req: FastifyRequest, reply: FastifyReply) => {
+    const src = { ...(req.query as Record<string, unknown>), ...((req.body ?? {}) as Record<string, unknown>) };
+    const email = String(src.e ?? src.email ?? '').trim().toLowerCase();
+    const sig = String(src.s ?? src.sig ?? '');
+    if (!verifyUnsubscribe(email, sig)) {
+      return reply.code(400).type('text/html; charset=utf-8').send(unsubPage(false, ''));
+    }
+    await suppressEmail(prisma, email);
+    return reply.type('text/html; charset=utf-8').send(unsubPage(true, email));
+  };
+  app.get('/v1/unsubscribe', unsubHandler);
+  // List-Unsubscribe-Post (RFC 8058) envía POST con body List-Unsubscribe=One-Click.
+  app.post('/v1/unsubscribe', unsubHandler);
+
+  app.post<{
+    Body: { o?: number | string; m?: number | string; v?: string };
+  }>('/v1/track/visit', {
+    config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    const leadId = Number(req.body?.o);
+    const msgId = Number(req.body?.m);
+    if (!Number.isInteger(leadId) || leadId <= 0 || leadId >= 10_000_000) return reply.code(204).send();
+    try {
+      if (Number.isInteger(msgId) && msgId > 0) {
+        await prisma.$executeRaw`
+          UPDATE agt_msgs SET clicked_at = COALESCE(clicked_at, now()), opened_at = COALESCE(opened_at, now())
+          WHERE id = ${msgId} AND lead_id = ${leadId}
+        `;
+      } else {
+        await prisma.$executeRaw`
+          UPDATE agt_msgs SET clicked_at = COALESCE(clicked_at, now())
+          WHERE id = (SELECT id FROM agt_msgs WHERE lead_id = ${leadId} ORDER BY id DESC LIMIT 1)
+        `;
+      }
+    } catch {
+      // Telemetría best-effort: nunca debe romper la navegación del visitante.
+    }
+    return reply.code(204).send();
+  });
+
+  // Eventos transaccionales de Brevo (rebote duro, spam, baja) para proteger reputación del remitente.
+  app.post<{ Body: Array<{ event?: string; email?: string }> | { event?: string; email?: string } }>(
+    '/v1/webhooks/brevo',
+    async (req, reply) => {
+      const expected = process.env.BREVO_WEBHOOK_TOKEN ?? '';
+      if (expected) {
+        const q = (req.query as Record<string, unknown>)?.token;
+        if (q !== expected) return reply.code(401).send({ error: 'UNAUTHORIZED' });
+      }
+      const events = Array.isArray(req.body) ? req.body : [req.body];
+      for (const ev of events) {
+        if (!ev?.email) continue;
+        if (['unsubscribe', 'hard_bounce', 'spam', 'blocked', 'invalid_email'].includes(String(ev.event))) {
+          await suppressEmail(prisma, ev.email).catch(() => undefined);
+        } else if (String(ev.event) === 'soft_bounce') {
+          await prisma.$executeRaw`UPDATE agt_leads SET score = GREATEST(0, score - 20) WHERE lower(email) = ${ev.email.trim().toLowerCase()}`.catch(() => undefined);
+        }
+      }
+      return { ok: true };
+    },
+  );
+}

@@ -41,12 +41,25 @@ model Order {
   plan           String
   maxFiles       Int
   priceClp       Int
+  priceUsd       Int       @default(0)
   status         String    @default("PENDING")
-  tokenHash      String?
+  provider       String?
+  customerEmail  String?
+  payerRef       String?
+  brief          String?
+  coupon         String?
+  leadId         Int?
+  variant        String?
+  opsNotifiedAt  DateTime?
+  activatedAt    DateTime?
+  tokenHash      String?   @unique
   usedFiles      Int       @default(0)
   mpPreferenceId String?
   mpPaymentId    String?   @unique
   paidAt         DateTime?
   createdAt      DateTime  @default(now())
   expiresAt      DateTime
+
+  @@index([status, createdAt])
+  @@index([customerEmail])
 }

@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { afterEach, test } from 'node:test';
+import { PRODUCTS, quoteOrder, resolvePlan } from '../../server/catalog';
+import { orderAccessToken, unsubscribeSignature, verifyMpSignature, verifyUnsubscribe } from '../../server/payments';
+
+const OLD_ENV = { ...process.env };
+afterEach(() => {
+  process.env = { ...OLD_ENV };
+});
+
+test('catálogo: 9 planes con precios positivos y p690 marcado como cobro total', () => {
+  assert.equal(Object.keys(PRODUCTS).length, 9);
+  for (const p of Object.values(PRODUCTS)) {
+    assert.ok(p.usd > 0 && p.clp > 0, p.key);
+    assert.equal(p.deliverables.length >= 3, true, p.key);
+  }
+  assert.equal(PRODUCTS.p05.usd, 5);
+  assert.equal(PRODUCTS.p05.kind, 'pdf_pack');
+  assert.equal(PRODUCTS.p690.usd, 690);
+  assert.equal(PRODUCTS.p690.totalUpfront, true);
+});
+
+test('resolvePlan acepta claves y alias históricos sin caer nunca en p120 por defecto', () => {
+  assert.equal(resolvePlan('p05')?.usd, 5);
+  assert.equal(resolvePlan('P690')?.usd, 690);
+  assert.equal(resolvePlan('diagnostico')?.key, 'p120');
+  assert.equal(resolvePlan(undefined), null);
+  assert.equal(resolvePlan('no-existe'), null);
+});
+
+test('quoteOrder aplica cupones válidos y rechaza inexistentes', () => {
+  process.env.COUPONS_JSON = JSON.stringify({ MIDAS10: 10 });
+  const ok = quoteOrder(PRODUCTS.p690, 'midas10');
+  assert.equal(ok.error, undefined);
+  assert.equal(ok.quote?.discountPct, 10);
+  assert.equal(ok.quote?.usdCents, 62100);
+  assert.equal(ok.quote?.clp, 594000);
+
+  const bad = quoteOrder(PRODUCTS.p05, 'FALSO');
+  assert.equal(bad.error, 'COUPON_INVALID');
+});
+
+test('orderAccessToken es determinista por orden y distinto entre órdenes', () => {
+  process.env.DOWNLOAD_SIGNING_SECRET = 'a'.repeat(48);
+  const a1 = orderAccessToken({ id: '11111111-1111-4111-8111-111111111111', publicRef: 'MD-AAAA-0001' });
+  const a2 = orderAccessToken({ id: '11111111-1111-4111-8111-111111111111', publicRef: 'MD-AAAA-0001' });
+  const b = orderAccessToken({ id: '22222222-2222-4222-8222-222222222222', publicRef: 'MD-BBBB-0002' });
+  assert.equal(a1, a2);
+  assert.notEqual(a1, b);
+  assert.equal(a1.length, 43);
+});
+
+test('firma de baja: válida con HMAC correcto, rechaza firma adulterada', () => {
+  process.env.DOWNLOAD_SIGNING_SECRET = 'b'.repeat(48);
+  const sig = unsubscribeSignature('Cliente@Ejemplo.cl');
+  assert.equal(verifyUnsubscribe('cliente@ejemplo.cl', sig), true);
+  assert.equal(verifyUnsubscribe('otro@ejemplo.cl', sig), false);
+  assert.equal(verifyUnsubscribe('cliente@ejemplo.cl', sig.slice(0, -2) + 'xx'), false);
+  assert.equal(verifyUnsubscribe('no-es-email', sig), false);
+});
+
+test('verifyMpSignature valida el manifest oficial de MercadoPago y rechaza manipulación', () => {
+  const secret = 'test-mp-secret';
+  const nowMs = 1_796_500_000_000;
+  const ts = String(Math.floor(nowMs / 1000));
+  const dataId = '123456789';
+  const reqId = 'req-abc';
+  const manifest = `id:${dataId};request-id:${reqId};ts:${ts};`;
+  const v1 = crypto.createHmac('sha256', secret).update(manifest).digest('hex');
+  const xSignature = `ts=${ts},v1=${v1}`;
+
+  assert.equal(verifyMpSignature({ xSignature, xRequestId: reqId, dataId, secret, nowMs }), true);
+  assert.equal(verifyMpSignature({ xSignature, xRequestId: reqId, dataId: '999999999', secret, nowMs }), false);
+  assert.equal(verifyMpSignature({ xSignature, xRequestId: 'otro', dataId, secret, nowMs }), false);
+  // Fuera de ventana de 5 minutos
+  assert.equal(verifyMpSignature({ xSignature, xRequestId: reqId, dataId, secret, nowMs: nowMs + 10 * 60_000 }), false);
+});

@@ -84,8 +84,21 @@ En cada push y PR a `main`:
 3. **Build estático Next.js**: sube `out/` como artefacto `midas-site` (retención 3 días).
 4. **Integración real**: levanta Postgres 16, Redis 7, S3Mock y Ghostscript y corre la suite E2E.
 5. **Imágenes GHCR (solo `main` verde)**: publica `ghcr.io/leoara03/midas-api:{latest,sha-<sha>}` y `midas-web:{latest,sha-<sha>}` únicamente cuando build e integración pasan. La imagen del agente se construye en el VPS desde `agent/Dockerfile` (ligera, sin build de Node).
+6. **Deploy VPS (`.github/workflows/deploy.yml`, solo `main` con `ci` verde)**: descarga el artefacto `midas-site` de ese mismo run, hace swap atómico de `/opt/site` (conservando `/opt/site.prev.<ts>` 7 días para rollback) y ejecuta `deploy/vps/apply.sh` por SSH. Si `/opt/app` tiene cambios locales sin commitear, **aborta sin pisarlos**. Mientras no existan los secrets SSH, termina sin fallar con un `::notice`.
 
-> **Despliegue automático por SSH desde Actions**: el repositorio no tiene todavía los secrets de despliegue configurados (`VPS_SSH_KEY`, `VPS_HOST`, `VPS_USER`). Hasta habilitarlos, el deploy se ejecuta desde el servidor con `deploy/vps/apply.sh` (paso 5) después de mergear a `main` verde.
+Para habilitar el deploy automático desde tu PC (con `gh` autenticado como admin del repo):
+
+```bash
+# Clave dedicada SOLO para deploy (no reutilizar claves personales):
+ssh-keygen -t ed25519 -f ~/.ssh/midas_deploy -N '' -C midas-github-deploy
+ssh-copy-id -i ~/.ssh/midas_deploy.pub root@138.68.17.10
+gh secret set VPS_SSH_KEY -R LeoAra03/MIDAS2 < ~/.ssh/midas_deploy
+gh secret set VPS_HOST -R LeoAra03/MIDAS2 --body "138.68.17.10"
+gh secret set VPS_USER -R LeoAra03/MIDAS2 --body "root"
+ssh-keyscan -t ed25519 138.68.17.10 | gh secret set VPS_KNOWN_HOSTS -R LeoAra03/MIDAS2
+```
+
+> Si los paquetes GHCR `leoara03/midas-api` son privados, el VPS necesita una sola vez `echo "$GH_READ_PACKAGES_PAT" | docker login ghcr.io -u LeoAra03 --password-stdin` con un PAT de solo lectura `read:packages` (o marcar los paquetes como públicos en GitHub Packages).
 
 ---
 

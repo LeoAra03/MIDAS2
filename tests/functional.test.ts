@@ -117,16 +117,19 @@ function apiDownloadUrl(url: string): string {
 before(async () => {
   fixture = await makePdf();
   assert.equal(fixture.subarray(0, 5).toString(), '%PDF-');
+  // Prisma usa protocolo extendido (prepared statements): un comando DDL por llamada.
   await db.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS agt_leads(
       id serial primary key, name text, domain text unique, email text, email_hash text unique,
       status text default 'queued', score int default 0, unsub bool default false, created_at timestamptz default now()
-    );
+    )
+  `);
+  await db.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS agt_msgs(
       id serial primary key, lead_id int references agt_leads(id) on delete cascade,
       subject text, body text, status text default 'draft', clicked_at timestamptz, opened_at timestamptz,
       created_at timestamptz default now()
-    );
+    )
   `);
 });
 

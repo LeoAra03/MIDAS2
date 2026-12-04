@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import Script from 'next/script';
 import { FormEvent, useState } from 'react';
 
@@ -77,8 +78,8 @@ export default function PlaygroundPage() {
       <Script src="https://js.puter.com/v2/" strategy="afterInteractive" />
       <main className="playground-shell">
         <header className="playground-header">
-          <a className="wordmark" href="/" aria-label="FILEKIT inicio"><span className="mark">F</span>filekit</a>
-          <a className="back-link" href="/">Volver a FILEKIT</a>
+          <Link className="wordmark" href="/" aria-label="MIDAS inicio"><span className="mark">M</span>MIDAS</Link>
+          <Link className="back-link" href="/">Volver a MIDAS</Link>
         </header>
 
         <section className="playground-hero">

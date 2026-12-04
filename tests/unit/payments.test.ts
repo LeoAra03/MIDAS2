@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { PRODUCTS, quoteOrder, resolvePlan } from '../../server/catalog';
 import { orderAccessToken, unsubscribeSignature, verifyMpSignature, verifyUnsubscribe } from '../../server/payments';
@@ -75,4 +78,29 @@ test('verifyMpSignature valida el manifest oficial de MercadoPago y rechaza mani
   assert.equal(verifyMpSignature({ xSignature, xRequestId: 'otro', dataId, secret, nowMs }), false);
   // Fuera de ventana de 5 minutos
   assert.equal(verifyMpSignature({ xSignature, xRequestId: reqId, dataId, secret, nowMs: nowMs + 10 * 60_000 }), false);
+});
+
+test('migraciones Prisma están trackeadas en Git y cubren todas las columnas de Order y Job', () => {
+  const migDir = join(process.cwd(), 'prisma', 'migrations');
+  const dirs = readdirSync(migDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  assert.ok(dirs.length >= 3, 'deben existir init, orders y order_intake');
+  const tracked = execFileSync('git', ['ls-files', 'prisma/migrations'], { encoding: 'utf8' }).trim().split('\n');
+  const allSql = dirs.map((d) => {
+    const rel = `prisma/migrations/${d}/migration.sql`;
+    assert.ok(tracked.includes(rel), `migración NO trackeada en Git (¿.gitignore *.sql?): ${rel}`);
+    return readFileSync(join(migDir, d, 'migration.sql'), 'utf8');
+  }).join('\n');
+
+  const schema = readFileSync(join(process.cwd(), 'prisma', 'schema.prisma'), 'utf8');
+  for (const modelName of ['Order', 'Job']) {
+    const block = schema.match(new RegExp(`model ${modelName} \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? '';
+    assert.ok(block, `model ${modelName} no encontrado`);
+    for (const line of block.split('\n')) {
+      const field = line.trim().match(/^([A-Za-z][A-Za-z0-9]*)\s+(String|Int|Boolean|DateTime|JobStatus)(\?|\[\])?/);
+      if (!field) continue;
+      const map = line.match(/@map\("([^"]+)"\)/);
+      const col = map ? map[1] : field[1];
+      assert.ok(allSql.includes(`"${col}"`), `falta columna "${col}" de ${modelName}.${field[1]} en migraciones`);
+    }
+  }
 });

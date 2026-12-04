@@ -25,6 +25,7 @@ uploads/
 backups/
 *.dump
 *.sql
+!prisma/migrations/**/*.sql
 *.sql.gz
 
 # Logs

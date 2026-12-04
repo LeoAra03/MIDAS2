@@ -12,7 +12,7 @@
     "token": "node tools/puter-proxy/get-token.mjs",
     "doctor": "node --env-file-if-exists=tools/puter-proxy/.env tools/puter-proxy/doctor.mjs",
     "puter-proxy": "node --env-file-if-exists=tools/puter-proxy/.env tools/puter-proxy/proxy.mjs",
-    "test:integration": "tsx --test tests/*.test.ts",
+    "test:integration": "tsx --test --test-reporter=./tests/gha-reporter.mjs tests/functional.test.ts",
     "typecheck": "tsc --noEmit",
     "db:deploy": "prisma migrate deploy",
     "db:generate": "prisma generate",

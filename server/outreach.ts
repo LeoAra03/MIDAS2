@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
 import { verifyUnsubscribe } from './payments';
+import { opsEmail, sendOpsAlert } from './notify';
 
 const EMAIL_RE = /^[^\s@]{1,80}@[^\s@]{1,120}\.[^\s@]{2,}$/;
 
@@ -84,6 +85,33 @@ export function registerOutreach(app: FastifyInstance, prisma: PrismaClient) {
       // Telemetría best-effort: nunca debe romper la navegación del visitante.
     }
     return reply.code(204).send();
+  });
+
+  app.post<{
+    Body: { name?: string; email?: string; message?: string; ref?: string; _hp?: string };
+  }>('/v1/support', {
+    config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    const body = req.body ?? {};
+    // Honeypot: bots que rellenan campos ocultos reciben 202 sin generar correo.
+    if (body._hp) return reply.code(202).send({ ok: true });
+    const email = String(body.email ?? '').trim().toLowerCase();
+    const message = String(body.message ?? '').trim().slice(0, 2500);
+    const name = String(body.name ?? '').trim().slice(0, 100);
+    const ref = String(body.ref ?? '').trim().slice(0, 40);
+    if (!EMAIL_RE.test(email)) return reply.code(400).send({ error: 'EMAIL_INVALID' });
+    if (message.length < 10) return reply.code(400).send({ error: 'MESSAGE_SHORT', message: 'Contanos en al menos 10 caracteres qué necesitas.' });
+    if (!opsEmail()) return reply.code(503).send({ error: 'SUPPORT_NOT_CONFIGURED' });
+    const lines = [
+      `Nombre: ${name || '-'}`,
+      `Responder a: ${email}`,
+      ...(ref ? [`Orden relacionada: ${ref}`] : []),
+      '',
+      message,
+    ];
+    const sent = await sendOpsAlert(`[MIDAS Soporte] ${ref || email}`, lines.join('\n'));
+    if (!sent) return reply.code(502).send({ error: 'SUPPORT_DELIVERY_FAILED' });
+    return reply.code(202).send({ ok: true });
   });
 
   // Eventos transaccionales de Brevo (rebote duro, spam, baja) para proteger reputación del remitente.

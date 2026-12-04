@@ -263,7 +263,8 @@ export function registerPayments(app: FastifyInstance, prisma: PrismaClient) {
       return reply.code(503).send({ error: 'USDT_NOT_CONFIGURED' });
     }
 
-    const ref = `MD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    // 24 bits aleatorios además del timestamp en base36: evita colisiones de publicRef en compras simultáneas.
+    const ref = `MD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const base = siteBase();
     const order = await prisma.order.create({
       data: {

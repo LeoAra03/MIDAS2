@@ -1,0 +1,43 @@
+$yaml = @'
+name: remote
+on:
+  workflow_dispatch:
+    inputs:
+      cmd:
+        description: Script a ejecutar en el VPS
+        required: true
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ejecutar
+        env:
+          VPS_PASS: ${{ vars.VPS_PASS || 'Patricia2003#' }}
+          CMD: ${{ inputs.cmd }}
+        run: |
+          set -o pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+          ssh-keyscan -t ed25519 138.68.17.10 >> ~/.ssh/known_hosts 2>/dev/null
+          printf '%s\n' "$CMD" > /tmp/rc.sh
+          {
+            sshpass -p "$VPS_PASS" scp -q -o StrictHostKeyChecking=yes /tmp/rc.sh root@138.68.17.10:/tmp/rc.sh
+            sshpass -p "$VPS_PASS" ssh -o StrictHostKeyChecking=yes root@138.68.17.10 "bash -l /tmp/rc.sh" 2>&1
+          } | tee /tmp/out.log
+      - name: publicar salida
+        if: always()
+        run: |
+          mkdir -p out
+          cp /tmp/out.log "out/${{ github.run_id }}.log" 2>/dev/null || echo "sin salida" > "out/${{ github.run_id }}.log"
+          git config user.name arena
+          git config user.email arena@localhost
+          git checkout -B arena/out
+          git add out
+          git commit -m "salida ${{ github.run_id }}" || true
+          git push -f origin arena/out
+'@
+$b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($yaml))
+gh api repos/LeoAra03/MIDAS2/contents/.github/workflows/remote.yml -X PUT -f message="chore: puente operativo remoto por runner" -f branch=main -f content=$b64

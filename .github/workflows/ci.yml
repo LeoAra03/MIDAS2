@@ -96,7 +96,7 @@ jobs:
           PS_OUT="$(docker compose -f compose.ci.yaml ps -a --format '{{.Service}}={{.State}}({{.ExitCode}})' 2>&1 | tr '\n' ' ' | cut -c1-900)"
           printf '::error::ps-a: %s\n' "$PS_OUT"
           for svc in test api worker postgres s3mock; do
-            LOG_OUT="$(docker compose -f compose.ci.yaml logs --no-color --tail=14 "$svc" 2>&1 | sanitize)"
+            LOG_OUT="$(docker compose -f compose.ci.yaml logs --no-color --tail=35 "$svc" 2>&1 | sanitize)"
             printf '::error::%s: %s\n' "$svc" "$LOG_OUT"
           done
           {

@@ -300,7 +300,7 @@ test('POST /v1/diagnostic-lead persiste inbound con consentimiento y rechaza sin
   assert.equal(ok.status, 202);
   const body = await ok.json() as { ok: boolean; emailed: boolean };
   assert.equal(body.ok, true);
-  const row = await db.inboundLead.findUnique({ where: { email: email.toLowerCase() } });
+  const row = await db.inboundLead.findFirst({ where: { email: email.toLowerCase() } });
   assert.ok(row);
   assert.equal(row.marketingOptIn, false);
   assert.equal(JSON.parse(row.summary).pages, 12);

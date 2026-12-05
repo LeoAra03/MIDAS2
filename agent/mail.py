@@ -58,6 +58,23 @@ def config_status() -> dict[str, object]:
     }
 
 
+def live_check(timeout: float = 4.0) -> dict[str, object]:
+    """Verifica contra Brevo que la API key autentica de verdad (sin devolver datos de la cuenta)."""
+    if not BREVO:
+        return {"ok": bool(HOST and USER and PASS), "channel": "smtp" if (HOST and USER and PASS) else "none", "verified": False}
+    req = urllib.request.Request(
+        "https://api.brevo.com/v3/account",
+        headers={"api-key": BREVO, "Accept": "application/json", "User-Agent": "MIDAS-Agent/2.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            return {"ok": 200 <= res.status < 300, "channel": "brevo", "verified": True, "http": res.status}
+    except urllib.error.HTTPError as exc:
+        return {"ok": False, "channel": "brevo", "verified": True, "http": exc.code}
+    except Exception as exc:
+        return {"ok": False, "channel": "brevo", "verified": False, "error": type(exc).__name__}
+
+
 def _headers_for(to: str, variant: str = "") -> dict[str, str]:
     unsub = unsubscribe_url(to)
     headers = {

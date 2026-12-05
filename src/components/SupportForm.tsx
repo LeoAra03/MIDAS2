@@ -10,6 +10,7 @@ export function SupportForm({ supportEmail }: { supportEmail?: string }) {
   const [hp, setHp] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [queued, setQueued] = useState(false);
   const [err, setErr] = useState('');
 
   async function submit(e: FormEvent) {
@@ -21,13 +22,14 @@ export function SupportForm({ supportEmail }: { supportEmail?: string }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: name.trim(), email: email.trim(), ref: refCode.trim() || undefined, message: message.trim(), _hp: hp }),
       });
-      const d = (await r.json().catch(() => ({}))) as { message?: string };
+      const d = (await r.json().catch(() => ({}))) as { message?: string; queued?: boolean };
       if (!r.ok) {
         setErr(r.status === 503
           ? 'El canal de soporte está en mantenimiento. Intenta nuevamente en unos minutos.'
           : d.message ?? 'Revisá tu correo y el mensaje (mínimo 10 caracteres).');
         return;
       }
+      setQueued(Boolean(d.queued));
       setDone(true);
     } catch {
       setErr('Error de conexión. Intenta nuevamente en unos segundos.');
@@ -39,7 +41,10 @@ export function SupportForm({ supportEmail }: { supportEmail?: string }) {
   if (done) {
     return (
       <div className="alert ok" role="status">
-        <strong>Consulta enviada.</strong> Te responderemos a <b>{email}</b> dentro de 12 horas hábiles. Gracias por escribir a MIDAS Technologies.
+        <strong>{queued ? 'Consulta registrada.' : 'Consulta enviada.'}</strong>{' '}
+        {queued
+          ? <>Tu mensaje quedó guardado en nuestro panel de operaciones (el aviso interno por correo está en mantenimiento). Te responderemos a <b>{email}</b>.</>
+          : <>Te responderemos a <b>{email}</b> dentro de 12 horas hábiles. Gracias por escribir a MIDAS Technologies.</>}
       </div>
     );
   }

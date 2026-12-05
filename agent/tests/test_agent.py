@@ -304,6 +304,57 @@ class CycleAndOpsTests(unittest.TestCase):
         self.assertEqual(sources.normalize_area("Buenos Aires"), "buenosaires")
         self.assertEqual(sources.normalize_area("Santiago"), "santiago")
 
+    def test_act_draft_recupera_queued_que_solo_tienen_failed(self) -> None:
+        queries: list[str] = []
+        with mock.patch.object(agent.db, "qd", side_effect=lambda q, *a: queries.append(q) or []):
+            agent.act_draft(time.monotonic() + 5, manual=True)
+        self.assertIn("m.status in ('draft','queued','sent')", queries[0])
+        self.assertNotIn("where m.lead_id=l.id)\n", queries[0])
+
+    def test_act_send_precheck_brevo_401_conserva_borradores(self) -> None:
+        with (
+            mock.patch.object(agent.mail, "ready", return_value=True),
+            mock.patch.object(agent.mail, "BREVO", "xkeysib-test"),
+            mock.patch.object(agent.mail, "live_check", return_value={"ok": False, "http": 401}),
+            mock.patch.object(agent.db, "qd") as qd,
+        ):
+            res = agent.act_send(time.monotonic() + 5, manual=True)
+        self.assertIn("0 enviados, errores: Brevo HTTP 401", res)
+        qd.assert_not_called()
+
+    def test_act_send_error_de_operador_no_quema_tries_ni_marca_failed(self) -> None:
+        updates: list[str] = []
+        with (
+            mock.patch.object(agent.mail, "ready", return_value=True),
+            mock.patch.object(agent.mail, "BREVO", ""),
+            mock.patch.object(agent, "sent_today", return_value=0),
+            mock.patch.object(agent.db, "qd", return_value=[{"msg_id": 9, "lead_id": 1, "email": "a@b.cl", "subject": "s", "body": "b", "variant": "A"}]),
+            mock.patch.object(agent.db, "is_suppressed", return_value=False),
+            mock.patch.object(agent.mail, "send", return_value=(False, "SMTPAuthenticationError: 535")),
+            mock.patch.object(agent.db, "ex", side_effect=lambda q, *a: updates.append(q) or 1),
+        ):
+            res = agent.act_send(time.monotonic() + 5, manual=True)
+        self.assertIn("0 enviados, 1 errores", res)
+        self.assertFalse(any("tries" in q or "failed" in q for q in updates))
+
+    def test_selfcheck_reporta_brevo_401(self) -> None:
+        with (
+            mock.patch.object(selfcheck.db, "init"),
+            mock.patch.object(selfcheck.db, "false_state_counts", return_value={}),
+            mock.patch.object(selfcheck.db, "qd", return_value=[]),
+            mock.patch.object(selfcheck.db, "scalar", return_value=0),
+            mock.patch.object(selfcheck.db, "oned", return_value={}),
+            mock.patch.object(selfcheck.mail, "config_status", return_value={"ready": True}),
+            mock.patch.object(selfcheck.mail, "live_check", return_value={"ok": False, "http": 401}),
+            mock.patch.object(selfcheck.llm, "healthcheck", return_value={"ok": True, "model": "m"}),
+            mock.patch.object(selfcheck.llm, "enabled", return_value=False),
+            mock.patch.object(selfcheck.agent, "consecutive_failures", return_value=0),
+            mock.patch.object(selfcheck.agent, "imap_configured", return_value=False),
+            mock.patch.object(selfcheck.prompts, "evaluate_experiment", return_value={}),
+        ):
+            rep = selfcheck.collect()
+        self.assertTrue(any("Brevo no autentica (HTTP 401)" in p for p in rep["problemas"]))
+
 
 class PromptsAndSelfcheckTests(unittest.TestCase):
     def test_load_spec_reads_prompt_md_and_ab_promotion_requires_sample(self) -> None:

@@ -10,6 +10,7 @@ import { OrderLookupModal } from '../components/OrderLookupModal';
 import { OrderWorkspace } from '../components/OrderWorkspace';
 import { SupportForm } from '../components/SupportForm';
 import { SystemHealth } from '../components/SystemHealth';
+import { WhatsAppCta } from '../components/WhatsAppCta';
 import { useMotionFx } from '../components/useMotionFx';
 import { captureAttribution } from '../lib/attribution';
 import type { PaymentCapabilities } from '../lib/api-types';
@@ -135,6 +136,7 @@ function HomeApp() {
             <div className="hero-actions">
               <a href="#catalogo" className="btn-gold">Ver catálogo y precios</a>
               <Link href="/playground/" className="btn-outline">Medir mi PDF gratis (sin subirlo)</Link>
+              <WhatsAppCta className="btn-outline" />
               <button type="button" className="btn-ghost" onClick={() => setLookupOpen(true)}>Ya tengo una orden</button>
             </div>
             <ul className="hero-facts">
@@ -321,6 +323,9 @@ function HomeApp() {
           </div>
           <div className="reveal">
             <SupportForm supportEmail={capabilities?.supportEmail} />
+            <div style={{ marginTop: 14, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <WhatsAppCta className="btn-outline btn-sm" label="Consultar por WhatsApp" />
+            </div>
           </div>
         </section>
       </main>

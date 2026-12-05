@@ -63,3 +63,22 @@ model Order {
   @@index([status, createdAt])
   @@index([customerEmail])
 }
+
+/// Contactos entrantes (p. ej. diagnóstico PDF en /playground).
+/// Separado de agt_leads para no bloquear dominios ni meter a nadie en secuencia fría sin opt-in.
+model InboundLead {
+  id             String   @id @default(uuid())
+  email          String
+  emailHash      String   @unique @map("email_hash") @db.Char(64)
+  name           String?
+  source         String   @default("playground")
+  summary        String   @default("{}")
+  marketingOptIn Boolean  @default(false) @map("marketing_opt_in")
+  originLeadId   Int?     @map("origin_lead_id")
+  variant        String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@map("inbound_leads")
+}

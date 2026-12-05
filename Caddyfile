@@ -1,12 +1,9 @@
 # MIDAS Technologies — borde TLS y enrutado de producción.
-# IMPORTANTE: no recargar en el VPS hasta que `dig +short midas-tech.duckdns.org` devuelva 138.68.17.10,
-# o Let's Encrypt no podrá emitir el certificado del dominio principal.
+# Los bloques de dominio viven en /opt/midas-caddy/sites.caddy (generado por deploy/vps/apply.sh):
+# mientras midas-tech.duckdns.org NO resuelva a 138.68.17.10, se sirve el sitio en el dominio que sí apunta
+# al VPS y NO se redirige 301 hacia un dominio caído ni se pide un certificado imposible.
 
-{$LEGACY_DOMAIN:midas-leoara.duckdns.org} {
-	redir https://{$PRIMARY_DOMAIN:midas-tech.duckdns.org}{uri} 301
-}
-
-{$PRIMARY_DOMAIN:midas-tech.duckdns.org} {
+(midas_site) {
 	encode zstd gzip
 	root * /opt/site
 
@@ -33,7 +30,6 @@
 	@pages not path /_next/* /brand/* /v1/* /health /health/live /ops /ops/* /robots.txt /sitemap.xml /manifest.webmanifest
 	header @pages Cache-Control "no-store, must-revalidate"
 
-	# /ops exacto redirige a /ops/ para que los assets relativos del panel resuelvan bien.
 	@ops_root path /ops
 	redir @ops_root /ops/ 308
 
@@ -52,7 +48,6 @@
 		reverse_proxy api:4000
 	}
 
-	# El agente corre con OPS_BASE_PATH=/ops y sirve HTML, assets y acciones bajo /ops/.
 	handle_path /ops/* {
 		reverse_proxy agent:8080
 	}
@@ -72,3 +67,5 @@
 		}
 	}
 }
+
+import /etc/caddy/conf.d/*.caddy

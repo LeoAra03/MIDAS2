@@ -35,16 +35,7 @@ export function orderAccessToken(order: Pick<Order, 'id' | 'publicRef'>): string
   return crypto.createHmac('sha256', signingSecret()).update(`midas-order:${order.id}:${order.publicRef}`).digest('base64url');
 }
 
-export function unsubscribeSignature(email: string): string {
-  return crypto.createHmac('sha256', signingSecret()).update(`midas-unsub:${email.trim().toLowerCase()}`).digest('base64url');
-}
-
-export function verifyUnsubscribe(email: string, sig: string): boolean {
-  if (!EMAIL_RE.test(email) || !sig) return false;
-  const expected = Buffer.from(unsubscribeSignature(email));
-  const actual = Buffer.from(sig);
-  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
-}
+export { unsubscribeSignature, verifyUnsubscribe } from './unsubscribe';
 
 /**
  * Verifica la firma x-signature de MercadoPago según la documentación oficial:

@@ -24,18 +24,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Verificar secrets SSH configurados
+      - name: Verificar credenciales VPS configuradas
         id: gate
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PASS: ${{ secrets.VPS_PASS }}
         run: |
-          if [ -z "$VPS_SSH_KEY" ] || [ -z "$VPS_HOST" ]; then
-            echo "::notice::Deploy SSH omitido: faltan secrets VPS_SSH_KEY y VPS_HOST (opcional VPS_USER, VPS_KNOWN_HOSTS). Ver README sección 4."
+          HOST="${VPS_HOST:-138.68.17.10}"
+          echo "host=$HOST" >> "$GITHUB_OUTPUT"
+          if [ -n "$VPS_SSH_KEY" ] && [ -n "$VPS_HOST" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "mode=key" >> "$GITHUB_OUTPUT"
+          elif [ -n "$VPS_PASS" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "mode=pass" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Deploy omitido: configura secrets VPS_SSH_KEY+VPS_HOST o VPS_PASS."
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            exit 0
           fi
-          echo "enabled=true" >> "$GITHUB_OUTPUT"
 
       - name: Descargar estático del run verde
         if: steps.gate.outputs.enabled == 'true'
@@ -46,11 +53,11 @@ jobs:
           test -f site/index.html
           tar -czf midas-site.tar.gz -C site .
 
-      - name: Configurar llave SSH efímera
-        if: steps.gate.outputs.enabled == 'true'
+      - name: Configurar llave SSH efímera (modo key)
+        if: steps.gate.outputs.enabled == 'true' && steps.gate.outputs.mode == 'key'
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_HOST: ${{ steps.gate.outputs.host }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
@@ -63,21 +70,37 @@ jobs:
           fi
           chmod 644 ~/.ssh/known_hosts
 
+      - name: Preparar sshpass (modo contraseña)
+        if: steps.gate.outputs.enabled == 'true' && steps.gate.outputs.mode == 'pass'
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq sshpass
+
       - name: Subir estático, actualizar repo y ejecutar apply.sh (con respaldo previo)
         if: steps.gate.outputs.enabled == 'true'
         env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_HOST: ${{ steps.gate.outputs.host }}
           VPS_USER: ${{ secrets.VPS_USER || 'root' }}
+          VPS_PASS: ${{ secrets.VPS_PASS }}
+          MODE: ${{ steps.gate.outputs.mode }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          SSH="ssh -o BatchMode=yes -o ConnectTimeout=15 ${VPS_USER}@${VPS_HOST}"
-          scp -o BatchMode=yes midas-site.tar.gz "${VPS_USER}@${VPS_HOST}:/tmp/midas-site-${HEAD_SHA}.tar.gz"
+          set -euo pipefail
+          if [ "$MODE" = "pass" ]; then
+            SSH="sshpass -p $VPS_PASS ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 ${VPS_USER}@${VPS_HOST}"
+            SCP="sshpass -p $VPS_PASS scp -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15"
+          else
+            SSH="ssh -o BatchMode=yes -o ConnectTimeout=15 ${VPS_USER}@${VPS_HOST}"
+            SCP="scp -o BatchMode=yes"
+          fi
+          $SCP midas-site.tar.gz "${VPS_USER}@${VPS_HOST}:/tmp/midas-site-${HEAD_SHA}.tar.gz"
           $SSH bash -s <<REMOTE
           set -Eeuo pipefail
           cd /opt/app
-          if [ -n "\$(git status --porcelain)" ]; then
-            echo "ABORTADO: /opt/app tiene cambios locales sin commitear; no se pisa trabajo manual." >&2
-            git status --short >&2
+          if [ -n "\$(git status --porcelain --untracked-files=no)" ]; then
+            echo "ABORTADO: /opt/app tiene cambios locales en archivos versionados; no se pisa trabajo manual." >&2
+            git status --short --untracked-files=no >&2
             exit 1
           fi
           git fetch origin main

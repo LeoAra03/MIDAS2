@@ -97,7 +97,12 @@ def generate(lead: dict[str, Any], step: int = 1) -> DraftResult:
     link = f"{SITE}/?o={lead_id}&v={variant}"
     demo_link = f"{SITE}/playground/?o={lead_id}&v={variant}"
     unsub = mail.unsubscribe_url(str(lead.get("email") or "")) if lead.get("email") else ""
-    footer = f"\n\n{SENDER}\nSi no aplica, responde BAJA y no te escribo más." + (f"\nBaja directa: {unsub}" if unsub else "")
+    footer = (
+        f"\n\n{SENDER} · MIDAS Technologies (operación remota, Chile / LATAM)\n"
+        f"Te escribo por tu correo profesional publicado para contacto comercial. Privacidad: {SITE}/privacidad/\n"
+        "Si no aplica, responde BAJA y no te escribo más."
+        + (f"\nBaja directa en un clic: {unsub}" if unsub else "")
+    )
 
     if step == 1:
         subj_base = _fmt(str(vdef["subject_tpl"]), lead, demo_link)[:72]

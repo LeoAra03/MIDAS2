@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -18,7 +19,8 @@ TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "12"))
 MAX_TRY = max(1, int(os.environ.get("LLM_MAX_TRY", "1")))
 COOLDOWN = int(os.environ.get("LLM_COOLDOWN", "300"))
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
-DEFAULT_FALLBACKS = ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-2.5-flash-lite"]
+# Sin IDs fijos inventados: cuando GEMINI_MODEL/GEMINI_FALLBACK están vacíos se autodescubren vía /v1beta/models.
+DEFAULT_FALLBACKS: list[str] = []
 
 _bad_until: dict[str, float] = {}
 _discovered: list[str] = []
@@ -37,9 +39,12 @@ def model_chain() -> list[str]:
     key = gemini_key()
     if _disabled_key and _disabled_key != key:
         _disabled_key = ""
-    primary = (os.environ.get("GEMINI_MODEL") or "gemini-3.8-flash").strip()
-    raw_fb = os.environ.get("GEMINI_FALLBACK") or ",".join(DEFAULT_FALLBACKS)
-    ordered = [primary, *[m.strip() for m in raw_fb.split(",") if m.strip()], *_discovered]
+    primary = (os.environ.get("GEMINI_MODEL") or "").strip()
+    raw_fb = os.environ.get("GEMINI_FALLBACK")
+    fb_list = [m.strip() for m in raw_fb.split(",") if m.strip()] if raw_fb and raw_fb.strip() else list(DEFAULT_FALLBACKS)
+    if not primary and not _discovered:
+        discover_models()
+    ordered = [primary, *fb_list, *_discovered]
     out: list[str] = []
     for m in ordered:
         m = m.removeprefix("models/")
@@ -59,13 +64,15 @@ def _request(url: str, *, headers: dict[str, str], payload: dict[str, Any] | Non
         return json.loads(res.read().decode("utf-8", "replace"))
 
 
-def _rank_discovered(name: str) -> tuple[int, str]:
+def _rank_discovered(name: str) -> tuple[int, int, int, int, str]:
     short = name.removeprefix("models/")
-    preferred = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
-    if short in preferred:
-        return (preferred.index(short), short)
-    penalty = 10 if ("preview" in short or "exp" in short or "image" in short or "tts" in short) else 5
-    return (penalty, short)
+    m = re.match(r"^gemini-(\d+)(?:\.(\d+))?", short)
+    major = int(m.group(1)) if m else 0
+    minor = int(m.group(2)) if m and m.group(2) else 0
+    preview_penalty = 1 if ("preview" in short or "exp" in short) else 0
+    flash_penalty = 0 if "flash" in short else 1
+    lite_penalty = 1 if "lite" in short else 0
+    return (preview_penalty, flash_penalty, -major, -minor, f"{lite_penalty}:{short}")
 
 
 def discover_models(force: bool = False) -> list[str]:
@@ -83,8 +90,8 @@ def discover_models(force: bool = False) -> list[str]:
             str(m.get("name", ""))
             for m in data.get("models", [])
             if "generateContent" in (m.get("supportedGenerationMethods") or [])
-            and "flash" in str(m.get("name", "")).lower()
             and "gemini-" in str(m.get("name", ""))
+            and not any(x in str(m.get("name", "")).lower() for x in ("embedding", "imagen", "image", "tts", "audio", "robotics"))
         ]
         names.sort(key=_rank_discovered)
         _discovered = [n.removeprefix("models/") for n in names][:6]

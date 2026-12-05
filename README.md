@@ -17,10 +17,25 @@ Dominio principal objetivo: `https://midas-tech.duckdns.org` (`midas-leoara.duck
 
 ### Catálogo y reglas de cobro (`server/catalog.ts`)
 
-- **MIDAS Docs**: `p05` ($5 USD / $5.000 CLP, 20 PDFs de hasta 50 MB), `p10` ($10, 50 PDFs), `p25` ($25, 150 PDFs). Activación automática con MercadoPago; ventana de 24 h desde el pago. Archivos rechazados al subir (no PDF o >50 MB) no consumen cupo.
-- **MIDAS Security**: `p120` ($120, diagnóstico 6 puntos en 48 h) y `p240` ($240, diagnóstico + remediación aplicada en 72 h).
-- **MIDAS Labs**: `p99` (landing 48 h), `p290` (automatización n8n/Make 72 h), `p350` (agente de atención 120 h) y **`p690` ($690 USD / $660.000 CLP: cobra el 100% del proyecto en un único pago, NO es seña ni suscripción)**.
-- PayPal usa enlaces de monto fijo (`PAYPAL_<PLAN>`): si un plan no tiene enlace configurado, el botón se deshabilita en vez de cobrar un monto errado. Los cupones no aplican a enlaces fijos de PayPal.
+Única fuente de verdad: `server/catalog.ts`, expuesto en `GET /v1/products`. Los 9 planes vigentes (todos con `totalUpfront: true`, pago único por adelantado):
+
+| Clave | Pilar | Servicio | USD | CLP (MercadoPago) | SLA |
+|---|---|---|---:|---:|---:|
+| `p05` | Docs | Pack Compresión PDF (20 documentos de ≤50 MB c/u) | $5 | $4.990 | Inmediato (24 h de ventana de descarga) |
+| `p29` | Security | Auditoría Express de un Flujo (informe 1 pág. + 3 riesgos) | $29 | $27.990 | 24 h |
+| `p49` | Labs | Landing de una Sección | $49 | $46.990 | 72 h |
+| `p79` | Labs | Automatización Simple (n8n / Make, 1 flujo) | $79 | $75.990 | 72 h |
+| `p120` | Security | Diagnóstico Técnico y Cumplimiento (6 puntos) | $120 | $115.000 | 48 h |
+| `p190` | Labs | Agente de Atención WhatsApp / Telegram | $190 | $182.000 | 120 h |
+| `p350` | Labs | Implementación de Agente Completa (RAG + 2 flujos) | $350 | $335.000 | 168 h |
+| `p450` | Labs | Scraping y Pipeline de Datos | $450 | $430.000 | 168 h |
+| `p690` | Labs | **Sistema Completo: web + pagos + agente** | **$690** | **$660.000** | 240 h |
+
+- **`p690` cobra el 100% del proyecto en un único pago**: NO es seña ni suscripción.
+- Archivos rechazados al subir en `p05` (no PDF o >50 MB → `413 FILE_TOO_LARGE`) no consumen cupo. Originales y salidas se borran a las 24 h.
+- PayPal usa enlaces de monto fijo (`PAYPAL_<PLAN>`: `P05, P29, P49, P79, P120, P190, P350, P450, P690`). Si falta el enlace de un plan, el botón se deshabilita en vez de cobrar un monto errado. Los cupones no aplican a enlaces fijos de PayPal.
+- **WhatsApp CTA**: se muestra sólo si la variable de repo `NEXT_PUBLIC_WHATSAPP` tiene el número con código de país en dígitos (p. ej. `569XXXXXXXX`). Nunca se inventa un número.
+- **Soporte público**: `/v1/products` expone `supportEmail` sólo desde `SUPPORT_EMAIL` (nunca publica `SENDER_EMAIL` si éste es privado). El formulario `/v1/support` llega a `ALERT_EMAIL`/`OPS_EMAIL` sin revelar el buzón.
 
 ---
 
@@ -84,7 +99,7 @@ En cada push y PR a `main`:
 3. **Build estático Next.js**: sube `out/` como artefacto `midas-site` (retención 3 días).
 4. **Integración real**: levanta Postgres 16, Redis 7, S3Mock y Ghostscript y corre la suite E2E.
 5. **Imágenes GHCR (solo `main` verde)**: publica `ghcr.io/leoara03/midas-api:{latest,sha-<sha>}` y `midas-web:{latest,sha-<sha>}` únicamente cuando build e integración pasan. La imagen del agente se construye en el VPS desde `agent/Dockerfile` (ligera, sin build de Node).
-6. **Deploy VPS (`.github/workflows/deploy.yml`, solo `main` con `ci` verde)**: descarga el artefacto `midas-site` de ese mismo run, hace swap atómico de `/opt/site` (conservando `/opt/site.prev.<ts>` 7 días para rollback) y ejecuta `deploy/vps/apply.sh` por SSH. Si `/opt/app` tiene cambios locales sin commitear, **aborta sin pisarlos**. Mientras no existan los secrets SSH, termina sin fallar con un `::notice`.
+6. **Deploy VPS (`.github/workflows/deploy.yml`, solo `main` con `ci` verde)**: descarga el artefacto `midas-site` de ese mismo run, hace swap atómico de `/opt/site` (conservando `/opt/site.prev.<ts>` 7 días para rollback) y ejecuta `deploy/vps/apply.sh`. Autentica con `VPS_SSH_KEY` + `VPS_HOST` (recomendado) o con `VPS_PASS` vía `sshpass`. Si `/opt/app` tiene cambios locales en archivos versionados, **aborta sin pisarlos** (ignora untracked como `site-src/`). Sin credenciales, termina con `::notice`.
 
 Para habilitar el deploy automático desde tu PC (con `gh` autenticado como admin del repo):
 
@@ -98,7 +113,7 @@ gh secret set VPS_USER -R LeoAra03/MIDAS2 --body "root"
 ssh-keyscan -t ed25519 138.68.17.10 | gh secret set VPS_KNOWN_HOSTS -R LeoAra03/MIDAS2
 ```
 
-> Si los paquetes GHCR `leoara03/midas-api` son privados, el VPS necesita una sola vez `echo "$GH_READ_PACKAGES_PAT" | docker login ghcr.io -u LeoAra03 --password-stdin` con un PAT de solo lectura `read:packages` (o marcar los paquetes como públicos en GitHub Packages).
+> Los paquetes GHCR `leoara03/midas-api` y `leoara03/midas-web` son públicos (pull anónimo verificado con `HTTP 200`), por lo que el VPS no necesita PAT para bajar imágenes. Alternativa por contraseña temporal: Repository Secret `VPS_PASS` (no usar Variables). Si usas llave SSH dedicada, puedes borrar `VPS_PASS` tras rotar la contraseña de root y volver a `PasswordAuthentication no`.
 
 ---
 
@@ -154,7 +169,7 @@ Plantilla completa y comentada en [`deploy/vps/.env.prod.example`](deploy/vps/.e
 | Firmas | `DOWNLOAD_SIGNING_SECRET` (≥32 chars), `OPS_TOKEN` | Compartidos por API y agente para tokens de orden/baja y cookie `/ops`. |
 | Pagos | `MP_ACCESS_TOKEN`, `MP_SIGNATURE_SECRET`, `PAYPAL_P05..PAYPAL_P690`, `USDT_ADDRESS`, `COUPONS_JSON` | Verificar firma `x-signature` de MP (`ts` en milisegundos). USDT solo red TRON TRC-20. |
 | Correo | `BREVO_API_KEY`, `SENDER_EMAIL`, `SUPPORT_EMAIL`, `ALERT_EMAIL`, `REPLY_TO` | Remitente verificado en Brevo; sin exponer correos personales en código. |
-| IA | `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK`, `LLM_TIMEOUT=12`, `LLM_MAX_TRY=1` | Defecto `gemini-3.8-flash` → `gemini-3.5-flash-lite` → `gemini-3.6-flash` → `gemini-2.5-flash-lite`. `2.0` apagado (jun 2026) y `2.5-flash`/`2.5-pro` redirigidos desde el 1-dic-2026. La clave viaja en header `x-goog-api-key`, nunca en URL. |
+| IA | `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_FALLBACK`, `LLM_TIMEOUT=12`, `LLM_MAX_TRY=1` | Con `GEMINI_MODEL` vacío, tanto `agent/llm.py` como `/health` consultan `/v1beta/models` y eligen el modelo Gemini de texto estable más reciente disponible para esa clave (sin IDs fijos que queden obsoletos). La clave viaja en header `x-goog-api-key`, nunca en URL. |
 | Agente | `CYCLE_DEADLINE=240`, `RUN_EVERY_MIN=180`, `DAILY_CAP=15`, `GUESS_INFO_EMAIL=0`, `AB_MIN_SAMPLE=40` | `flock` en `/tmp/cycle.lock` evita ciclos solapados. |
 
 ---

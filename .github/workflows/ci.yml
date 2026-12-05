@@ -14,6 +14,7 @@ permissions:
 
 env:
   NEXT_PUBLIC_SITE_URL: https://midas-tech.duckdns.org
+  NEXT_PUBLIC_WHATSAPP: ${{ vars.NEXT_PUBLIC_WHATSAPP }}
 
 jobs:
   secret-scan:
@@ -95,7 +96,7 @@ jobs:
           PS_OUT="$(docker compose -f compose.ci.yaml ps -a --format '{{.Service}}={{.State}}({{.ExitCode}})' 2>&1 | tr '\n' ' ' | cut -c1-900)"
           printf '::error::ps-a: %s\n' "$PS_OUT"
           for svc in test api worker postgres s3mock; do
-            LOG_OUT="$(docker compose -f compose.ci.yaml logs --no-color --tail=14 "$svc" 2>&1 | sanitize)"
+            LOG_OUT="$(docker compose -f compose.ci.yaml logs --no-color --tail=35 "$svc" 2>&1 | sanitize)"
             printf '::error::%s: %s\n' "$svc" "$LOG_OUT"
           done
           {
@@ -142,6 +143,7 @@ jobs:
           build-args: |
             NEXT_PUBLIC_API_URL=https://midas-tech.duckdns.org
             NEXT_PUBLIC_SITE_URL=https://midas-tech.duckdns.org
+            NEXT_PUBLIC_WHATSAPP=${{ vars.NEXT_PUBLIC_WHATSAPP }}
             NODE_OPTIONS=--max-old-space-size=3072
           tags: |
             ghcr.io/leoara03/midas-${{ matrix.name }}:latest

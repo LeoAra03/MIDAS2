@@ -277,6 +277,37 @@ test('baja firmada suprime el correo y cancela borradores pendientes', async () 
   assert.equal(msgs[0].status, 'cancelled');
 });
 
+test('POST /v1/diagnostic-lead persiste inbound con consentimiento y rechaza sin consentimiento', async () => {
+  const email = `inbound-${Date.now()}@example.com`;
+  const noConsent = await fetch(`${api}/v1/diagnostic-lead`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, summary: { bytes: 15_000_000, pages: 12, levels: ['bad', 'ok'] } }),
+  });
+  assert.equal(noConsent.status, 400);
+
+  const ok = await fetch(`${api}/v1/diagnostic-lead`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email,
+      name: 'Prueba Inbound',
+      consent: true,
+      marketingOptIn: false,
+      summary: { bytes: 15_000_000, pages: 12, levels: ['bad', 'ok', 'warn'], needsCompression: true },
+    }),
+  });
+  assert.equal(ok.status, 202);
+  const body = await ok.json() as { ok: boolean; emailed: boolean };
+  assert.equal(body.ok, true);
+  const row = await db.inboundLead.findFirst({ where: { email: email.toLowerCase() } });
+  assert.ok(row);
+  assert.equal(row.marketingOptIn, false);
+  assert.equal(JSON.parse(row.summary).pages, 12);
+  const cold = await db.$queryRaw<Array<{ n: bigint }>>`SELECT count(*)::bigint AS n FROM agt_leads WHERE lower(email) = ${email.toLowerCase()}`;
+  assert.equal(Number(cold[0].n), 0, 'un lead inbound sin opt-in nunca entra a agt_leads de secuencia fría');
+});
+
 test('elimina inmediatamente con DELETE y expira objetos según expiresAt', async () => {
   const pack = await buyPaidPack('p05');
   const deletedJob = await createJob(pack);

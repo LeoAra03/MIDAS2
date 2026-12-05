@@ -27,10 +27,14 @@ jobs:
           VPS_PASS: ${{ secrets.VPS_PASS }}
         run: |
           set -o pipefail
-          sudo apt-get update -qq || true
-          command -v sshpass >/dev/null || sudo apt-get install -y sshpass
-          sshpass -p "$VPS_PASS" scp -q -o StrictHostKeyChecking=accept-new /tmp/rc.sh root@138.68.17.10:/tmp/rc.sh
-          sshpass -p "$VPS_PASS" ssh -o StrictHostKeyChecking=accept-new root@138.68.17.10 "bash -l /tmp/rc.sh" 2>&1 | tee /tmp/out.log
+          {
+            sudo apt-get update -qq || true
+            command -v sshpass >/dev/null || sudo apt-get install -y sshpass
+            command -v sshpass >/dev/null || { echo "ERROR: sshpass no instalado"; exit 1; }
+            if [ -z "${VPS_PASS:-}" ]; then echo "ERROR: secret VPS_PASS vacio o no accesible en este ref"; exit 1; fi
+            sshpass -p "$VPS_PASS" scp -o StrictHostKeyChecking=accept-new /tmp/rc.sh root@138.68.17.10:/tmp/rc.sh
+            sshpass -p "$VPS_PASS" ssh -o StrictHostKeyChecking=accept-new root@138.68.17.10 "bash -l /tmp/rc.sh"
+          } 2>&1 | tee /tmp/out.log
       - name: publicar
         if: always()
         run: |

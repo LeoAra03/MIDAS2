@@ -1,10 +1,54 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { PrismaClient } from '@prisma/client';
-import { verifyUnsubscribe } from './payments';
-import { opsEmail, sendOpsAlert } from './notify';
+import { verifyUnsubscribe } from './unsubscribe';
+import { opsEmail, sendDiagnosticCopy, sendOpsAlert, type DiagnosticSummary } from './notify';
 
 const EMAIL_RE = /^[^\s@]{1,80}@[^\s@]{1,120}\.[^\s@]{2,}$/;
+const LEVELS = new Set(['ok', 'warn', 'bad']);
+
+export interface DiagnosticLeadInput {
+  email: string;
+  emailHash: string;
+  name: string | null;
+  marketingOptIn: boolean;
+  originLeadId: number | null;
+  variant: string | null;
+  summary: DiagnosticSummary;
+}
+
+/** Valida y recorta a lista blanca: jamás persiste nombre de archivo ni contenido del PDF. */
+export function parseDiagnosticLead(body: Record<string, unknown> | null | undefined):
+  | { ok: true; value: DiagnosticLeadInput }
+  | { ok: false; error: string } {
+  const b = body ?? {};
+  const email = String(b.email ?? '').trim().toLowerCase();
+  if (!EMAIL_RE.test(email)) return { ok: false, error: 'EMAIL_INVALID' };
+  if (b.consent !== true) return { ok: false, error: 'CONSENT_REQUIRED' };
+  const rawSummary = (b.summary && typeof b.summary === 'object' ? b.summary : {}) as Record<string, unknown>;
+  const bytes = Number(rawSummary.bytes);
+  const pages = Number(rawSummary.pages);
+  if (!Number.isInteger(bytes) || bytes <= 0 || bytes > 160 * 1024 * 1024) return { ok: false, error: 'SUMMARY_INVALID' };
+  if (!Number.isInteger(pages) || pages < 0 || pages > 50_000) return { ok: false, error: 'SUMMARY_INVALID' };
+  const levels = Array.isArray(rawSummary.levels)
+    ? rawSummary.levels.map(String).filter((l): l is 'ok' | 'warn' | 'bad' => LEVELS.has(l)).slice(0, 6)
+    : [];
+  if (levels.length === 0) return { ok: false, error: 'SUMMARY_INVALID' };
+  const origin = Number(b.o);
+  const variantRaw = String(b.v ?? '').trim().toUpperCase();
+  return {
+    ok: true,
+    value: {
+      email,
+      emailHash: crypto.createHash('sha256').update(email).digest('hex'),
+      name: String(b.name ?? '').trim().slice(0, 100) || null,
+      marketingOptIn: b.marketingOptIn === true,
+      originLeadId: Number.isInteger(origin) && origin > 0 && origin < 10_000_000 ? origin : null,
+      variant: /^[A-Z0-9_]{1,12}$/.test(variantRaw) ? variantRaw : null,
+      summary: { bytes, pages, levels, needsCompression: rawSummary.needsCompression === true },
+    },
+  };
+}
 
 function unsubPage(ok: boolean, email: string): string {
   const title = ok ? 'Baja confirmada' : 'Enlace de baja inválido';
@@ -112,6 +156,53 @@ export function registerOutreach(app: FastifyInstance, prisma: PrismaClient) {
     const sent = await sendOpsAlert(`[MIDAS Soporte] ${ref || email}`, lines.join('\n'));
     if (!sent) return reply.code(502).send({ error: 'SUPPORT_DELIVERY_FAILED' });
     return reply.code(202).send({ ok: true });
+  });
+
+  // Captura entrante del diagnóstico PDF local: requiere consentimiento y jamás entra a secuencia fría automática.
+  app.post<{
+    Body: Record<string, unknown> & { _hp?: string };
+  }>('/v1/diagnostic-lead', {
+    config: { rateLimit: { max: 5, timeWindow: '1 minute' } },
+  }, async (req, reply) => {
+    const body = req.body ?? {};
+    if (body._hp) return reply.code(202).send({ ok: true, emailed: false });
+    const parsed = parseDiagnosticLead(body);
+    if (!parsed.ok) return reply.code(400).send({ error: parsed.error });
+    const v = parsed.value;
+    await prisma.inboundLead.upsert({
+      where: { emailHash: v.emailHash },
+      create: {
+        email: v.email,
+        emailHash: v.emailHash,
+        name: v.name,
+        source: 'playground',
+        summary: JSON.stringify(v.summary),
+        marketingOptIn: v.marketingOptIn,
+        originLeadId: v.originLeadId,
+        variant: v.variant,
+      },
+      update: {
+        name: v.name ?? undefined,
+        summary: JSON.stringify(v.summary),
+        marketingOptIn: v.marketingOptIn ? true : undefined,
+        originLeadId: v.originLeadId ?? undefined,
+        variant: v.variant ?? undefined,
+      },
+    });
+    const emailed = await sendDiagnosticCopy(v.email, v.summary);
+    if (v.marketingOptIn || v.summary.needsCompression) {
+      void sendOpsAlert(
+        `[MIDAS Lead] Diagnóstico PDF${v.marketingOptIn ? ' · opt-in comercial' : ''}`,
+        [
+          `Contacto: ${v.name ?? '-'} <${v.email}>`,
+          `Opt-in comercial: ${v.marketingOptIn ? 'sí' : 'no (sólo pidió copia del informe)'}`,
+          `Origen: ${v.originLeadId ? `#${v.originLeadId}` : 'directo'}${v.variant ? ` · variante ${v.variant}` : ''}`,
+          `Resumen: ${(v.summary.bytes / 1048576).toFixed(2)} MB · ${v.summary.pages} págs · necesita compresión=${v.summary.needsCompression}`,
+          `Copia por correo entregada: ${emailed ? 'sí' : 'no (revisar Brevo/SENDER_EMAIL)'}`,
+        ].join('\n'),
+      ).catch(() => undefined);
+    }
+    return reply.code(202).send({ ok: true, emailed });
   });
 
   // Eventos transaccionales de Brevo (rebote duro, spam, baja) para proteger reputación del remitente.

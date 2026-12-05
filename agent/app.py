@@ -142,6 +142,19 @@ def dash(msg: str = "") -> str:
         "select id,started_at,finished_at,ok,duration_ms,llm_model,summary from agt_runs order by id desc limit 5"
     )
     ab = prompts.experiment_metrics()
+    daily = db.one(
+        "select "
+        "(select count(*) from agt_msgs where status='sent' and sent_at >= now() - interval '7 days'), "
+        "(select count(*) from agt_leads where replied_at >= now() - interval '7 days'), "
+        "(select coalesce(sum(\"priceUsd\"),0) from \"Order\" where status='PAID' and \"paidAt\" >= now() - interval '7 days'), "
+        "(select count(*) from \"Order\" where status='REVIEW')"
+    ) or (0, 0, 0, 0)
+    try:
+        inbound = db.qd(
+            'select email,name,marketing_opt_in as optin,summary,created_at as "createdAt" from inbound_leads order by created_at desc limit 12'
+        )
+    except Exception:
+        inbound = []
     spec = prompts.load_spec()
     winner = spec.get("winner") or "en medición"
     gh = llm.healthcheck(3)
@@ -168,6 +181,11 @@ def dash(msg: str = "") -> str:
         f"<td>{_esc(r['vertical'])}</td><td>{_esc(r['city'])}</td><td>{_esc(r['status'])}</td><td>{r['score']}</td></tr>"
         for r in leads
     )
+    inbound_rows = "".join(
+        f"<tr><td>{_esc(r['createdAt'])}</td><td>{_esc(r.get('name') or '-')}</td><td>{_esc(r['email'])}</td>"
+        f"<td>{'<span class=ok>sí</span>' if r.get('optin') else 'solo informe'}</td><td><span class=muted>{_esc(str(r.get('summary') or '')[:120])}</span></td></tr>"
+        for r in inbound
+    ) or "<tr><td colspan=5 class=muted>Sin diagnósticos con correo capturado todavía.</td></tr>"
     llm_badge = f"<span class={'ok' if gh.get('ok') else 'bad'}>{'OK' if gh.get('ok') else _esc(gh.get('error'))}</span> ({_esc(gh.get('model', '-'))})"
     return page(
         f"<h2>MIDAS OPS</h2>"
@@ -179,12 +197,17 @@ def dash(msg: str = "") -> str:
         f"<span class=k>Respuestas<b>{c['respuestas']}</b></span>"
         f"<span class=k>Órdenes pagadas<b>{rev[2]}</b></span>"
         f"<span class=k>Facturado<b>${rev[1]:,} USD · ${rev[0]:,} CLP</b></span></div>"
+        f"<p class=muted><b>3 métricas diarias (7d móvil):</b> ① Envíos: hoy {c['enviados_hoy']}/{agent.CAP} · 7d {daily[0]} → "
+        f"② Respuestas 7d: {daily[1]} ({(daily[1] / daily[0] * 100) if daily[0] else 0:.1f}%) → "
+        f"③ Ventas PAID 7d: ${daily[2]} USD · por verificar: {daily[3]}</p>"
         f"<div class=bar><form method=post action={OPS_PREFIX}/run><button class=btn>Ejecutar ciclo manual (&lt;60 s)</button></form>"
         f"<form method=post action={OPS_PREFIX}/pause><button class='btn sec'>{pausa}</button></form>"
         f"<a class='btn sec' style='padding:8px 14px;border-radius:8px;text-decoration:none' href={OPS_PREFIX or '/'}>Recargar</a></div>"
         + _orders_inbox()
         + f"<h3>Experimento A/B (PROMPT.md · { _esc(spec.get('version')) } · ganador: {_esc(winner)})</h3>"
           f"<table><tr><th>Variante</th><th>Enviados</th><th>Visitas</th><th>Respuestas</th><th>Ventas</th></tr>{ab_rows}</table>"
+        + f"<h3>Diagnósticos PDF con correo (inbound · nunca entran a secuencia fría sin opt-in)</h3>"
+          f"<table><tr><th>Fecha</th><th>Nombre</th><th>Correo</th><th>Opt-in</th><th>Métricas</th></tr>{inbound_rows}</table>"
         + f"<h3>Últimos ciclos</h3>{run_html}"
         + "<h3>Agregar lead manual</h3>"
           f"<form method=post action={OPS_PREFIX}/lead class=bar>"

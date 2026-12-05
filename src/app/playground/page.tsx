@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { Suspense, useEffect, useState } from 'react';
+import { FormEvent, Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Brand } from '../../components/Brand';
 import { captureAttribution } from '../../lib/attribution';
@@ -101,6 +101,101 @@ async function analyzePdf(file: File): Promise<Report> {
   return { name: file.name, bytes: file.size, pages, kbPerPage, findings };
 }
 
+function EmailReportCard({ report, o, v }: { report: Report; o: string | null; v: string | null }) {
+  const [email, setEmail] = useState('');
+  const [name, setName] = useState('');
+  const [consent, setConsent] = useState(false);
+  const [optIn, setOptIn] = useState(false);
+  const [hp, setHp] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<null | { emailed: boolean }>(null);
+  const [err, setErr] = useState('');
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true); setErr('');
+    try {
+      const r = await fetch('/v1/diagnostic-lead', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim(),
+          name: name.trim() || undefined,
+          consent,
+          marketingOptIn: optIn,
+          o: o ?? undefined,
+          v: v ?? undefined,
+          _hp: hp,
+          summary: {
+            bytes: report.bytes,
+            pages: report.pages,
+            levels: report.findings.map((f) => f.level),
+            needsCompression: report.findings.some((f) => (f.title.startsWith('1.') || f.title.startsWith('6.')) && f.level !== 'ok'),
+          },
+        }),
+      });
+      if (!r.ok) {
+        const d = (await r.json().catch(() => ({}))) as { error?: string };
+        setErr(d.error === 'CONSENT_REQUIRED' ? 'Debes autorizar el envío de esta copia a tu correo.' : 'Revisa el correo ingresado e inténtalo de nuevo.');
+        return;
+      }
+      const d = (await r.json()) as { emailed?: boolean };
+      setDone({ emailed: Boolean(d.emailed) });
+    } catch {
+      setErr('Error de conexión. Tu PDF sigue sin salir de tu navegador; reintenta en unos segundos.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (done) {
+    return (
+      <div className="alert ok" role="status" style={{ marginTop: 18 }}>
+        <strong>Resumen registrado.</strong>{' '}
+        {done.emailed
+          ? `Enviamos la copia de las métricas a ${email} (sin adjuntar tu documento).`
+          : 'Tu solicitud quedó guardada; el envío por correo está temporalmente en cola. Puedes guardar esta página o seguir directo al checkout.'}
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="card" data-spot="" style={{ marginTop: 18 }}>
+      <span className="eyebrow">Respaldo por correo (opcional)</span>
+      <h3 style={{ marginTop: 6 }}>Recibe este diagnóstico en tu correo</h3>
+      <p className="hint" style={{ marginTop: 4 }}>
+        Enviamos sólo peso, páginas y nivel de cada hallazgo. <b>Nunca</b> se sube el PDF ni su nombre de archivo.
+      </p>
+      <div className="grid-2" style={{ gap: 12 }}>
+        <div className="field" style={{ marginTop: 0 }}>
+          <label htmlFor="dg-name">Nombre o empresa (opcional)</label>
+          <input id="dg-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="organization" placeholder="Tu equipo" />
+        </div>
+        <div className="field" style={{ marginTop: 0 }}>
+          <label htmlFor="dg-email">Correo de trabajo *</label>
+          <input id="dg-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="nombre@empresa.com" />
+        </div>
+      </div>
+      <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 10, fontSize: 13 }}>
+        <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} style={{ marginTop: 3 }} />
+        <span>Acepto recibir por correo esta copia del diagnóstico conforme a la <Link href="/privacidad/" style={{ color: 'var(--gold)' }}>política de privacidad</Link>.</span>
+      </label>
+      <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 8, fontSize: 13 }}>
+        <input type="checkbox" checked={optIn} onChange={(e) => setOptIn(e.target.checked)} style={{ marginTop: 3 }} />
+        <span>Quiero que MIDAS me contacte para cotizar optimización de documentos o automatización (opcional, con baja en un clic).</span>
+      </label>
+      <div className="hp-field" aria-hidden="true">
+        <label htmlFor="dg-hp">Empresa</label>
+        <input id="dg-hp" tabIndex={-1} autoComplete="off" value={hp} onChange={(e) => setHp(e.target.value)} />
+      </div>
+      {err && <div className="alert err" role="alert">{err}</div>}
+      <div style={{ marginTop: 12 }}>
+        <button type="submit" className="btn-outline btn-sm" disabled={busy || !consent}>{busy ? 'Enviando…' : 'Enviar resumen a mi correo'}</button>
+      </div>
+    </form>
+  );
+}
+
 function PlaygroundInner() {
   const params = useSearchParams();
   const [report, setReport] = useState<Report | null>(null);
@@ -174,6 +269,8 @@ function PlaygroundInner() {
                 ))}
               </div>
             </div>
+
+            <EmailReportCard report={report} o={o} v={v} />
 
             <div className="callout" style={{ marginTop: 22 }}>
               <div>

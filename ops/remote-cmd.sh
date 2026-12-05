@@ -1,10 +1,14 @@
 set -e
-# Fase 3b — buscar token DuckDNS existente sin imprimir valores
-echo "--- archivos con duckdns.org/update (excluyendo backups y repo .git) ---"
-grep -rIl --exclude-dir=.git --exclude='*.sql*' --exclude='*.gz' 'duckdns.org/update' /etc/cron.d /etc/crontab /root/*.sh /opt/app/*.sh /usr/local/bin /etc/systemd/system 2>/dev/null | grep -v '/root/bak-' || echo "ninguno"
-echo "--- claves DUCK* en /opt/app/.env.prod (solo nombres) ---"
-grep -oE '^[A-Z_]*DUCK[A-Z_]*=' /opt/app/.env.prod 2>/dev/null || echo "ninguna"
-echo "--- crontab root ---"
-crontab -l 2>/dev/null | sed -E 's/token=[^ &]+/token=<redactado>/g' || echo "sin crontab"
-echo "--- /etc/cron.d ---"
-ls -la /etc/cron.d 2>/dev/null || true
+# Fase 4a — estado de /opt/app, imágenes activas y scripts operativos heredados (saneados)
+cd /opt/app
+git fetch origin main
+echo "--- HEAD local ---"; git log --oneline -1
+echo "--- origin/main ---"; git log --oneline -1 origin/main
+echo "--- git status --short ---"; git status --short | head -30
+echo "--- imagenes por contenedor ---"; docker ps --format '{{.Names}} {{.Image}}'
+for f in /usr/local/bin/midas-disk /usr/local/bin/midas-watch /usr/local/bin/midas-paid /usr/local/bin/midas-backup /opt/app/bounces.sh; do
+  if [ -f "$f" ]; then
+    echo "### $f"
+    sed -E 's/(api-key:? *["'\'']?)[A-Za-z0-9_.-]{12,}/\1<redactado>/g; s/(xkeysib|xsmtpsib|ghp_|github_pat_|APP_USR-|AIza|AKIA)[A-Za-z0-9_-]+/<redactado>/g' "$f" | head -45
+  fi
+done

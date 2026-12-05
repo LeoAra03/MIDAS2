@@ -1,0 +1,70 @@
+Warning: Permanently added '138.68.17.10' (ED25519) to the list of known hosts.
+=== Ciclo manual del deploy PR #6 (/root/bak-1796447130) ===
+"enrich: 0 correos v\u00e1lidos de 0 revisados\ndraft: 3 borradores (3 con gemini:gemini-3.5-flash-lite)\nscan: IMAP error (AUTH): seguimientos bloqueados hasta recuperar lectura\nsend: 0 enviados, errores: Brevo HTTP 401 (actualizar BREVO_API_KEY; borradores intactos)\nfollowups: omitidos: IMAP sin verificar (revisar IMAP_PASS); no se env\u00edan seguimientos a ciegas"
+
+=== Borradores A/B generados (sin destinatarios) ===
+ status | variant | prompt_version |          llm_model           | count 
+--------+---------+----------------+------------------------------+-------
+ draft  | A       | writer_v3      | gemini:gemini-3.5-flash-lite |     1
+ draft  | B       | writer_v3      | gemini:gemini-3.5-flash-lite |     2
+ failed | A       |                |                              |    36
+ sent   | A       |                |                              |    28
+(4 rows)
+
+=== Muestra de borrador real (sin email ni link de baja) ===
+B | ¿Tus PDFs pasan el límite del portal, Inmobiliaria Magister Propiedades?
+Las fichas con fotos y planos saturan el correo del cliente en el sector inmobiliario.
+
+Te comparto un chequeo gratuito que corre en tu propio navegador: indica peso, páginas y si tu PDF supera los límites habituales de 10/20/25 MB, sin subir el documento.
+
+Si necesitas optimizar un lote completo, el pack de 20 PDFs cuesta $5 USD con borrado automático en 24 h. Prueba tu archivo aquí: https://midas-leoara.duckdns.org/playground/?o=41&v=B
+
+Si no aplica, responde BAJA y no te escribo más.
+A | Claudio FIGUEIRA propiedades: límite de peso en tus PDFs
+En estudios y equipos de corredoras e inmobiliarias los PDFs escaneados suelen rebotar por peso al subirlos a portales o enviarlos a clientes. Las fichas con fotos y planos saturan el correo del cliente.
+
+Comprimimos lotes sin instalar nada (20 PDFs por $5 USD, borrado a las 24 h). Puedes medir tu archivo gratis y sin subirlo aquí: https://midas-leoara.duckdns.org/playground/?o=40&v=A
+
+Si no aplica, responde BAJA y no te escribo más.
+=== DIAGNOSTICO FINAL ===
+salud= 70
+problemas= ['Brevo no autentica (HTTP 401): agente, alertas y copias de diagnóstico no entregan correo', 'IMAP configurado pero sin lectura válida (AUTH): seguimientos en pausa segura']
+acciones= ['Disco al 72.7%: apt upgrade solo se ejecuta automáticamente cuando baje del 65%.', 'Generar nueva API key en Brevo (SMTP & API → API Keys), actualizar BREVO_API_KEY en /opt/app/.env.prod y recrear api+agent (ítem 3 de /root/ROTACION-PENDIENTE.txt).', 'Actualizar IMAP_PASS en /opt/app/.env.prod con una App Password vigente de Gmail (16 letras, 2FA activo) y recrear midas-agent-1.']
+brevo_live= {'ok': False, 'channel': 'brevo', 'verified': True, 'http': 401}
+imap= {'configured': '1', 'ok': '0', 'checked_ts': '1796447191', 'error': 'AUTH'}
+backlog_queued_sin_borrador= 33
+=== ESTADO.txt (cierre) ===
+--- último backup ---
+/opt/backups/db-2026-12-05-050616.sql.gz
+/opt/backups/db-2026-12-05-045021.sql.gz
+/opt/backups/db-2026-12-05-043348.sql.gz
+--- PENDIENTES ---
+ - Actualizar IP DuckDNS de midas-tech: guardar token en /root/.duckdns.token (chmod 600) o ejecutar curl -s 'https://www.duckdns.org/update?domains=midas-tech&token=<TOKEN_DUCKDNS>&ip=138.68.17.10' (hoy resuelve 190.5.43.139) y reejecutar bash /opt/app/deploy/vps/apply.sh
+ - Disco al 73% (>=65%): upgrades de SO y fail2ban aplazados por guardia de disco; podar imágenes locales viejas tras confirmar GHCR y reejecutar apply.sh
+
+=== CIERRE FASE 10 (2026-12-05T05:07:37+00:00) ===
+SHA final desplegado: 096518172e32d4f4a155baf6ef836534599dcfa1
+Uptime post-reboot: up 15 minutes
+Backups verificados: /root/bak-1796442128 (F1) · /root/bak-1796447130 (deploy PR #6) · /opt/backups/db-2026-12-05-043348.sql.gz (restore-check OK: 9 tablas)
+Runbook de rotaciones (NO ejecutadas): /root/ROTACION-PENDIENTE.txt
+Plan comercial: /opt/app/PLAN-30-DIAS.md
+PENDIENTES DEL DUEÑO:
+ 1. BREVO_API_KEY responde HTTP 401 (envíos/agente/alertas email detenidos; borradores A/B se conservan en draft y salen solos al rotar). /v1/support guarda en /ops sin perder consultas.
+ 2. IMAP_PASS inválido (Gmail App Password): seguimientos paso 2/3 en pausa segura anti-BAJA hasta actualizar IMAP_PASS.
+ 3. DuckDNS midas-tech.duckdns.org apunta a 190.5.43.139 y no hay token en el VPS: guardar token en /root/.duckdns.token (600) o cambiar A a 138.68.17.10; luego PUBLIC_BASE_URL/SITE_URL -> midas-tech y bash deploy/vps/apply.sh.
+ 4. Disco al 73% (>=65%): fail2ban y apt upgrade aplazados por guardia (podar cachés o ampliar disco del droplet 625036357).
+ 5. Confirmar en panel MercadoPago titular comercial (API /users/me: MLC, user_type=normal, token APP_USR producción válido).
+ 6. Definir GitHub Variable NEXT_PUBLIC_WHATSAPP (con código país, sólo dígitos) para activar CTA WhatsApp y SUPPORT_EMAIL comercial público si se desea mostrar correo en web.
+ 7. Confirmar si widget Ko-fi E4L22BU66P va como apoyo opcional o se descarta (fue pegado en chat).
+=== BITACORA (últimas 6) ===
+2026-12-05 04:35 [FASE-4] — Cron /etc/cron.d/midas-ops único instalado (sin agent.cycle duplicado; arena-key.sh preservado). LEER /root/DIAGNOSTICO.txt a diario.
+2026-12-05 04:35 [FASE-8] — E2E p05 por HTTPS verificado: orden MD + link MP real + activación + PDF Ghostscript done + descarga + DELETE; orden sintética purgada.
+2026-12-05 04:50 [FASE-2-PEND] — Caddy sirve el stack nuevo en midas-leoara.duckdns.org (HTTP 200) sin redirigir a midas-tech.duckdns.org hasta migrar DNS.
+2026-12-05 04:50 [FASE-1] — Respaldo en /root/bak-1796446157, stack actualizado (c4c0eae), agt_* normalizado y retención de leads muertos 90d.
+2026-12-05 04:51 [FASE-10] — Pre-reboot OK en c4c0eae; /root/ROTACION-PENDIENTE.txt escrito (rotaciones NO ejecutadas). Reinicio programado.
+2026-12-05 05:07 [FASE-10] — Cierre verificado en 0965181 tras reboot: 6 contenedores auto-start, /health ok, drafts A/B activos; PENDIENTES: Brevo 401, IMAP AUTH, DuckDNS midas-tech y disco 73% (>=65%).
+=== Salud pública final ===
+home HTTP 200
+{"status":"ok","time":"2026-12-05T05:07:39.936Z","degraded":[],"checks":{"postgres":{"ok":true,"ms":615},"redis":{"ok":true,"ms":614},"s3":{"ok":true,"ms":700},"gemini":{"ok":true,"configured":true,"ms":755,"detail":"gemini-3.5-flash-lite"}}}
+/dev/vda1       8.7G  6.3G  2.4G  73% /
+mem_used_MB=240 mem_available_MB=217

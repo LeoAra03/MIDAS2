@@ -31,8 +31,12 @@ if [ "$HEALTH_STATUS" != "ok" ] && [ "$HEALTH_STATUS" != "degraded" ]; then
     FAILS="$(( $(cat "$FAIL_FILE" 2>/dev/null || echo 0) + 1 ))"
     echo "$FAILS" > "$FAIL_FILE"
     if [ "$FAILS" -ge 2 ]; then
-      logger -t midas "health local sin respuesta ($FAILS seguidos); recreando api worker"
-      docker compose --env-file .env.prod -f compose.prod.yaml up -d --no-deps --force-recreate api worker >/dev/null 2>&1 || true
+      if flock -w 15 /tmp/midas-compose.lock true 2>/dev/null; then
+        logger -t midas "health local sin respuesta ($FAILS seguidos); recreando api worker"
+        flock /tmp/midas-compose.lock docker compose --env-file .env.prod -f compose.prod.yaml up -d --no-deps --force-recreate api worker >/dev/null 2>&1 || true
+      else
+        logger -t midas "deploy en curso (lock ocupado); watch no interfiere"
+      fi
       echo 0 > "$FAIL_FILE"
     fi
   fi

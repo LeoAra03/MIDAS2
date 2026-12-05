@@ -17,6 +17,10 @@ if [ "${EUID}" -ne 0 ]; then
   exit 1
 fi
 cd "$APP_DIR"
+git config core.fileMode false
+# Serializa con watch.sh y deploy.yml para que un cron nunca compita con un despliegue.
+exec 9>/tmp/midas-compose.lock
+flock -w 180 9
 
 BAK="/root/bak-$(date +%s)"
 mkdir -p "$BAK"
@@ -64,7 +68,7 @@ log_bitacora() {
   fi
 }
 
-chmod 700 backup.sh watch.sh deploy/vps/*.sh 2>/dev/null || true
+chmod 755 backup.sh watch.sh deploy/vps/*.sh 2>/dev/null || true
 if [ -f .env.prod ]; then
   chmod 600 .env.prod
 else
@@ -130,23 +134,23 @@ echo "== Generar y validar bloques Caddy ANTES de levantar servicios =="
 mkdir -p "$CADDY_STATE_DIR"
 chmod 755 "$CADDY_STATE_DIR"
 SITES_TMP="$CADDY_STATE_DIR/.sites.caddy.new"
+# Dominios literales (NUNCA {dominio}: Caddy interpreta llaves simples como placeholders de request).
 if [ "$DOMAIN_READY" = "1" ]; then
   cat > "$SITES_TMP" <<EOF_SITES
-{$LEGACY_DOMAIN} {
-	redir https://{$PRIMARY_DOMAIN}{uri} 301
+${LEGACY_DOMAIN} {
+	redir https://${PRIMARY_DOMAIN}{uri} 301
 }
 
-{$PRIMARY_DOMAIN} {
+${PRIMARY_DOMAIN} {
 	import midas_site
 }
 EOF_SITES
 else
-  # Sin DNS del dominio nuevo: servimos el sitio completo en el/los dominios que SÍ apuntan a este VPS.
   SERVE_HOSTS=""
-  [ "$LEGACY_IP" = "$VPS_IP" ] && SERVE_HOSTS="{$LEGACY_DOMAIN}"
+  [ "$LEGACY_IP" = "$VPS_IP" ] && SERVE_HOSTS="$LEGACY_DOMAIN"
   if [ -z "$SERVE_HOSTS" ]; then
     echo "AVISO: ni $PRIMARY_DOMAIN ni $LEGACY_DOMAIN resuelven a $VPS_IP; Caddy conserva $LEGACY_DOMAIN local."
-    SERVE_HOSTS="{$LEGACY_DOMAIN}"
+    SERVE_HOSTS="$LEGACY_DOMAIN"
   fi
   cat > "$SITES_TMP" <<EOF_SITES
 ${SERVE_HOSTS} {
@@ -155,18 +159,22 @@ ${SERVE_HOSTS} {
 EOF_SITES
 fi
 chmod 644 "$SITES_TMP"
-mv "$SITES_TMP" "$CADDY_STATE_DIR/sites.caddy"
-
 if ! docker run --rm \
   -v "$APP_DIR/Caddyfile:/etc/caddy/Caddyfile:ro" \
   -v "$CADDY_STATE_DIR:/etc/caddy/conf.d:ro" \
-  caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1 | tail -5; then
-  echo "ABORTADO: caddy validate falló con la configuración propuesta; no se tocó el stack." >&2
+  -e PRIMARY_DOMAIN="$PRIMARY_DOMAIN" \
+  -e LEGACY_DOMAIN="$LEGACY_DOMAIN" \
+  caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile > "$BAK/caddy-validate.log" 2>&1; then
+  echo "ABORTADO: caddy validate falló; NO se reemplazó sites.caddy ni se tocó el stack:" >&2
+  tail -8 "$BAK/caddy-validate.log" >&2
+  rm -f "$SITES_TMP"
   exit 1
 fi
+mv "$SITES_TMP" "$CADDY_STATE_DIR/sites.caddy"
 
 echo "== Fase 1/3: imágenes GHCR, servicios Docker y migraciones =="
-docker compose --env-file .env.prod -f compose.prod.yaml -f compose.agent.yaml pull api worker web \
+docker rm -f midas-web-1 >/dev/null 2>&1 || true
+docker compose --env-file .env.prod -f compose.prod.yaml -f compose.agent.yaml pull api worker \
   || echo "AVISO: pull GHCR falló (red/cuota); se usan las imágenes locales disponibles."
 docker compose --env-file .env.prod -f compose.prod.yaml -f compose.agent.yaml up -d --remove-orphans
 sleep 10

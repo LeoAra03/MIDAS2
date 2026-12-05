@@ -10,6 +10,7 @@ import json
 import os
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import db
@@ -52,9 +53,20 @@ def sent_today() -> int:
     return int(db.scalar("select count(*) from agt_msgs where status='sent' and sent_at::date=current_date"))
 
 
+def _scan_before_followups(ordered: list[str]) -> list[str]:
+    """scan siempre precede a send/followups para cortar secuencias ante una respuesta o BAJA reciente."""
+    out = [a for a in ordered if a != "scan"]
+    if "scan" not in ordered:
+        return out
+    targets = [i for i, a in enumerate(out) if a in ("send", "followups")]
+    idx = min(targets) if targets else len(out)
+    out.insert(idx, "scan")
+    return out
+
+
 def plan(manual: bool = False) -> list[str]:
     c = counts()
-    base = ["enrich", "draft", "send", "followups", "scan"]
+    base = ["enrich", "draft", "scan", "send", "followups"]
     needs_source = c["nuevos"] + c["listos"] < CAP
     if not manual and needs_source:
         base.insert(0, "source")
@@ -81,7 +93,7 @@ def plan(manual: bool = False) -> list[str]:
     for a in base:
         if a not in ordered:
             ordered.append(a)
-    return ordered
+    return _scan_before_followups(ordered)
 
 
 def act_source(deadline: float, manual: bool = False) -> str:
@@ -208,9 +220,29 @@ def act_send(deadline: float, manual: bool = False) -> str:
     return f"{n} enviados" + (f", {errors} errores" if errors else "")
 
 
+def imap_configured() -> bool:
+    host = os.environ.get("IMAP_HOST", "").strip()
+    user = (os.environ.get("IMAP_USER", "") or os.environ.get("SMTP_USER", "")).strip()
+    pw = (os.environ.get("IMAP_PASS", "") or os.environ.get("SMTP_PASS", "")).strip()
+    return bool(host and user and pw)
+
+
+def imap_status() -> dict[str, str]:
+    return {
+        "configured": "1" if imap_configured() else "0",
+        "ok": db.setting("imap_ok", ""),
+        "checked_ts": db.setting("imap_checked_ts", "0"),
+        "error": db.setting("imap_error", ""),
+    }
+
+
 def act_followups(deadline: float, manual: bool = False) -> str:
     if not mail.ready():
         return "sin Brevo/SMTP"
+    # Seguridad anti-spam: si IMAP está configurado pero no pudo leerse en este ciclo, no reescribir
+    # a contactados que pudieron responder BAJA o hacer una consulta.
+    if imap_configured() and db.setting("imap_ok", "") != "1":
+        return "omitidos: IMAP sin verificar (revisar IMAP_PASS); no se envían seguimientos a ciegas"
     room = max(0, CAP - sent_today())
     if room == 0:
         return "sin cupo diario para seguimientos"
@@ -266,12 +298,14 @@ def act_scan(deadline: float, manual: bool = False) -> str:
         try:
             client.login(user, pw)
             client.select("INBOX", readonly=True)
-            _, data = client.search(None, "(UNSEEN)")
+            # Últimos 7 días (no sólo UNSEEN): si el operador leyó la respuesta en su teléfono igual se detecta.
+            since = (datetime.now(UTC) - timedelta(days=7)).strftime("%d-%b-%Y")
+            _, data = client.search(None, f"(SINCE {since})")
             known = {
                 str(r["email"]).lower(): int(r["id"])
                 for r in db.qd("select id,email from agt_leads where email is not null and status in ('sent','queued','closed')")
             }
-            for num in (data[0].split() if data and data[0] else [])[-25:]:
+            for num in (data[0].split() if data and data[0] else [])[-60:]:
                 if time.monotonic() >= deadline:
                     break
                 _, msg = client.fetch(num, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])")
@@ -297,7 +331,17 @@ def act_scan(deadline: float, manual: bool = False) -> str:
             except Exception:
                 pass
     except Exception as e:
-        return "IMAP: " + str(e)[:80]
+        detail = "AUTH" if isinstance(e, imaplib.IMAP4.error) and "AUTH" in str(e).upper() else type(e).__name__
+        try:
+            db.set_setting("imap_ok", "0")
+            db.set_setting("imap_checked_ts", str(int(time.time())))
+            db.set_setting("imap_error", detail)
+        except Exception:
+            pass
+        return f"IMAP error ({detail}): seguimientos bloqueados hasta recuperar lectura"
+    db.set_setting("imap_ok", "1")
+    db.set_setting("imap_checked_ts", str(int(time.time())))
+    db.set_setting("imap_error", "")
     return f"{replies} respuestas, {bajas} bajas"
 
 

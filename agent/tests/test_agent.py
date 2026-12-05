@@ -250,6 +250,60 @@ class CycleAndOpsTests(unittest.TestCase):
             self.assertEqual(db.ex("update x set y=1"), 3)
             f.assert_called_once()
 
+    def test_plan_siempre_escanea_imap_antes_de_enviar_o_dar_seguimiento(self) -> None:
+        with (
+            mock.patch.object(agent, "counts", return_value={"nuevos": 0, "listos": 5, "borradores": 2, "enviados_hoy": 0, "respuestas": 0}),
+            mock.patch.object(agent.llm, "enabled", return_value=True),
+            mock.patch.object(agent.llm, "chat", return_value='{"order":["followups","send","draft","scan"]}'),
+        ):
+            ordered = agent.plan(manual=False)
+        self.assertLess(ordered.index("scan"), ordered.index("followups"))
+        self.assertLess(ordered.index("scan"), ordered.index("send"))
+
+    def test_followups_se_bloquean_si_imap_configurado_no_esta_verificado(self) -> None:
+        with (
+            mock.patch.dict(os.environ, {"IMAP_HOST": "imap.gmail.com", "IMAP_USER": "u@example.com", "IMAP_PASS": "x"}),
+            mock.patch.object(agent.mail, "ready", return_value=True),
+            mock.patch.object(agent.db, "setting", side_effect=lambda k, d="": "0" if k == "imap_ok" else d),
+            mock.patch.object(agent.db, "qd") as qd,
+        ):
+            res = agent.act_followups(time.monotonic() + 5, manual=True)
+        self.assertIn("omitidos: IMAP sin verificar", res)
+        qd.assert_not_called()
+
+    def test_scan_busca_ultimos_7_dias_y_marca_imap_ok(self) -> None:
+        fake = mock.MagicMock()
+        fake.search.return_value = ("OK", [b""])
+        written: dict[str, str] = {}
+        with (
+            mock.patch.dict(os.environ, {"IMAP_HOST": "imap.gmail.com", "IMAP_USER": "u@example.com", "IMAP_PASS": "x"}),
+            mock.patch.object(agent.imaplib, "IMAP4_SSL", return_value=fake),
+            mock.patch.object(agent.db, "qd", return_value=[]),
+            mock.patch.object(agent.db, "set_setting", side_effect=lambda k, v: written.__setitem__(k, v)),
+        ):
+            res = agent.act_scan(time.monotonic() + 5, manual=True)
+        query = fake.search.call_args[0][1]
+        self.assertIn("SINCE", query)
+        self.assertNotIn("UNSEEN", query)
+        self.assertEqual(written["imap_ok"], "1")
+        self.assertIn("0 respuestas, 0 bajas", res)
+
+    def test_scan_error_auth_marca_imap_caido(self) -> None:
+        written: dict[str, str] = {}
+        with (
+            mock.patch.dict(os.environ, {"IMAP_HOST": "imap.gmail.com", "IMAP_USER": "u@example.com", "IMAP_PASS": "x"}),
+            mock.patch.object(agent.imaplib, "IMAP4_SSL", side_effect=agent.imaplib.IMAP4.error(b"[AUTHENTICATIONFAILED] Invalid credentials")),
+            mock.patch.object(agent.db, "set_setting", side_effect=lambda k, v: written.__setitem__(k, v)),
+        ):
+            res = agent.act_scan(time.monotonic() + 5, manual=True)
+        self.assertEqual(written["imap_ok"], "0")
+        self.assertIn("seguimientos bloqueados", res)
+
+    def test_normaliza_areas_con_espacios_y_tildes(self) -> None:
+        self.assertEqual(sources.normalize_area("Ciudad de Mexico"), "cdmx")
+        self.assertEqual(sources.normalize_area("Buenos Aires"), "buenosaires")
+        self.assertEqual(sources.normalize_area("Santiago"), "santiago")
+
 
 class PromptsAndSelfcheckTests(unittest.TestCase):
     def test_load_spec_reads_prompt_md_and_ab_promotion_requires_sample(self) -> None:

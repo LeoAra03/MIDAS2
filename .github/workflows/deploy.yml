@@ -113,5 +113,13 @@ jobs:
           if [ -d /opt/site ]; then mv /opt/site "/opt/site.prev.\$TS"; fi
           mv /opt/site.new.\$TS /opt/site
           find /opt -maxdepth 1 -type d -name 'site.prev.*' -mtime +7 -exec rm -rf {} +
-          bash /opt/app/deploy/vps/apply.sh
+          if ! bash /opt/app/deploy/vps/apply.sh; then
+            echo "ERROR: apply.sh abortó; restaurando /opt/site desde /opt/site.prev.\$TS" >&2
+            if [ -d "/opt/site.prev.\$TS" ]; then
+              mv /opt/site "/opt/site.failed.\$TS"
+              mv "/opt/site.prev.\$TS" /opt/site
+              echo "ROLLBACK_SITE_OK desde /opt/site.prev.\$TS" >&2
+            fi
+            exit 1
+          fi
           REMOTE

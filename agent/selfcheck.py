@@ -79,6 +79,17 @@ def collect() -> dict:
         problems.append("Envío de correo sin configurar (falta BREVO_API_KEY o SMTP + SENDER_EMAIL)")
         actions.append("Configurar BREVO_API_KEY rotada y SENDER_EMAIL verificado en .env.prod.")
 
+    # 3b. Lectura IMAP de respuestas: sin ella los seguimientos quedan bloqueados por seguridad
+    imap_info: dict[str, str] = {"configured": "0", "ok": "", "checked_ts": "0", "error": ""}
+    if db_ok and agent.imap_configured():
+        try:
+            imap_info = agent.imap_status()
+            if imap_info["ok"] != "1":
+                problems.append(f"IMAP configurado pero sin lectura válida ({imap_info['error'] or 'aún no verificado'}): seguimientos en pausa segura")
+                actions.append("Actualizar IMAP_PASS en /opt/app/.env.prod con una App Password vigente de Gmail (16 letras, 2FA activo) y recrear midas-agent-1.")
+        except Exception:
+            pass
+
     # 4. Ciclos consecutivos fallidos y duración manual
     fails = agent.consecutive_failures(2) if db_ok else 2
     if fails >= 2:
@@ -120,6 +131,8 @@ def collect() -> dict:
         score -= 20
     if not mc["ready"]:
         score -= 15
+    if imap_info["configured"] == "1" and imap_info["ok"] != "1":
+        score -= 10
     if fails >= 2:
         score -= 15
     if disk_pct >= 85:
@@ -137,6 +150,7 @@ def collect() -> dict:
             "postgres": db_ok,
             "gemini": gh,
             "mail": mc,
+            "imap": imap_info,
             "disco_pct": disk_pct,
             "meminfo_kb": mem_info,
             "fallos_consecutivos": fails,

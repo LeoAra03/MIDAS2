@@ -78,11 +78,26 @@ def _ov(query: str, deadline: float | None = None) -> dict[str, Any]:
     return {}
 
 
+AREA_ALIASES = {
+    "ciudaddemexico": "cdmx",
+    "mexico": "cdmx",
+    "buenosaires": "buenosaires",
+    "santiago": "santiago",
+    "concepcion": "concepcion",
+}
+
+
+def normalize_area(area: str) -> str:
+    key = re.sub(r"[^a-z0-9]", "", (area or "").lower())
+    return AREA_ALIASES.get(key, key)
+
+
 def search(vertical: str, area: str, limit: int = 80, deadline: float | None = None) -> list[dict[str, Any]]:
-    bbox = AREAS.get(area)
+    bbox = AREAS.get(normalize_area(area))
     if not bbox:
         return []
-    use = [TAGS[vertical]] if vertical in TAGS else list(TAGS.values())
+    v = (vertical or "").strip().lower()
+    use = [TAGS[v]] if v in TAGS else [TAGS["contador"], TAGS["abogado"]]
     parts = "".join(f'node["{k}"="{v}"]({bbox});' for k, v in use)
     data = _ov(f"[out:json][timeout:10];({parts});out tags 120;", deadline)
     out: list[dict[str, Any]] = []

@@ -18,13 +18,12 @@ jobs:
           CMD: ${{ inputs.cmd }}
         run: |
           set -o pipefail
-          sudo apt-get update -qq
+          sudo apt-get update -qq || true
           sudo apt-get install -y -qq sshpass
-          ssh-keyscan -t ed25519 138.68.17.10 >> ~/.ssh/known_hosts 2>/dev/null
           printf '%s\n' "$CMD" > /tmp/rc.sh
           {
-            sshpass -p "$VPS_PASS" scp -q -o StrictHostKeyChecking=yes /tmp/rc.sh root@138.68.17.10:/tmp/rc.sh
-            sshpass -p "$VPS_PASS" ssh -o StrictHostKeyChecking=yes root@138.68.17.10 "bash -l /tmp/rc.sh" 2>&1
+            sshpass -p "$VPS_PASS" scp -q -o StrictHostKeyChecking=accept-new /tmp/rc.sh root@138.68.17.10:/tmp/rc.sh
+            sshpass -p "$VPS_PASS" ssh -o StrictHostKeyChecking=accept-new root@138.68.17.10 "bash -l /tmp/rc.sh" 2>&1
           } | tee /tmp/out.log
       - name: publicar salida
         if: always()
@@ -36,4 +35,4 @@ jobs:
           git checkout -B arena/out
           git add out
           git commit -m "salida ${{ github.run_id }}" || true
-          git push -f origin arena/out
+          git push -f origin arena/out || true

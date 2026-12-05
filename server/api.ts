@@ -52,7 +52,10 @@ await app.register(cors, {
     .filter(Boolean),
 });
 await app.register(rateLimit, { max: 5000, timeWindow: '1 minute' });
-await app.register(multipart, { limits: { fileSize: MAX_FILE_BYTES, files: 1, fields: 0, parts: 1 } });
+await app.register(multipart, {
+  throwFileSizeLimit: true,
+  limits: { fileSize: MAX_FILE_BYTES, files: 1, fields: 0, parts: 1 },
+});
 
 app.setErrorHandler((error, request, reply) => {
   const errorCode =
@@ -150,7 +153,8 @@ app.post('/v1/jobs', {
     }
     throw err;
   }
-  if (bytes.length > MAX_FILE_BYTES) return reply.code(413).send({ error: 'FILE_TOO_LARGE' });
+  // Doble guardia: algunos builds de busboy marcan `truncated` al cortar justo en el límite sin lanzar excepción.
+  if (upload.file.truncated || bytes.length > MAX_FILE_BYTES) return reply.code(413).send({ error: 'FILE_TOO_LARGE' });
   if (bytes.length === 0) return reply.code(400).send({ error: 'EMPTY_FILE' });
   if (!mediaTypeIsPdf(bytes)) return reply.code(415).send({ error: 'INVALID_PDF' });
 

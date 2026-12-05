@@ -155,7 +155,7 @@ def act_draft(deadline: float, manual: bool = False) -> str:
     rows = db.qd(
         """select l.id,l.name,l.domain,l.email,l.city,l.vertical,l.website,l.notes from agt_leads l
            where l.status='queued' and not l.unsub and l.email is not null
-             and not exists (select 1 from agt_msgs m where m.lead_id=l.id)
+             and not exists (select 1 from agt_msgs m where m.lead_id=l.id and m.status in ('draft','queued','sent'))
              and not exists (select 1 from agt_suppressions s where s.email_hash=l.email_hash)
            order by l.id limit %s""",
         (limit,),
@@ -181,6 +181,11 @@ def act_draft(deadline: float, manual: bool = False) -> str:
 def act_send(deadline: float, manual: bool = False) -> str:
     if not mail.ready():
         return "sin Brevo/SMTP configurado"
+    if mail.BREVO:
+        live = mail.live_check(3)
+        if not live.get("ok"):
+            code = f"HTTP {live['http']}" if live.get("http") else str(live.get("error", "red"))
+            return f"0 enviados, errores: Brevo {code} (actualizar BREVO_API_KEY; borradores intactos)"
     room = CAP - sent_today()
     if room <= 0:
         return "tope diario alcanzado"
@@ -192,6 +197,7 @@ def act_send(deadline: float, manual: bool = False) -> str:
         """select m.id as msg_id,l.id as lead_id,l.email,m.subject,m.body,m.variant from agt_msgs m
            join agt_leads l on l.id=m.lead_id
            where m.status='draft' and m.tries < 3 and l.status='queued' and not l.unsub
+             and not exists (select 1 from agt_msgs s where s.lead_id=l.id and s.step=1 and s.status='sent')
            order by m.id limit %s""",
         (room,),
     )
@@ -211,11 +217,15 @@ def act_send(deadline: float, manual: bool = False) -> str:
                 time.sleep(min(GAP, max(0.0, deadline - time.monotonic())))
         else:
             errors += 1
-            db.ex("update agt_msgs set error=%s, tries=coalesce(tries,0)+1 where id=%s", (err, row["msg_id"]))
+            # Fallo de credencial/cuenta del operador: no quemar tries del lead ni marcarlo failed.
+            if any(code in err for code in ("401", "402", "403", "535", "auth", "Authentication")):
+                db.ex("update agt_msgs set error=%s where id=%s", (err[:200], row["msg_id"]))
+                break
+            db.ex("update agt_msgs set error=%s, tries=coalesce(tries,0)+1 where id=%s", (err[:200], row["msg_id"]))
             tries = int(db.scalar("select coalesce(tries,0) from agt_msgs where id=%s", (row["msg_id"],)))
             if tries >= 3:
                 db.ex("update agt_msgs set status='failed' where id=%s", (row["msg_id"],))
-            if any(code in err for code in ("401", "402", "429", "auth")):
+            if "429" in err:
                 break
     return f"{n} enviados" + (f", {errors} errores" if errors else "")
 

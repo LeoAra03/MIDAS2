@@ -154,8 +154,18 @@ export function registerOutreach(app: FastifyInstance, prisma: PrismaClient) {
       message,
     ];
     const sent = await sendOpsAlert(`[MIDAS Soporte] ${ref || email}`, lines.join('\n'));
-    if (!sent) return reply.code(502).send({ error: 'SUPPORT_DELIVERY_FAILED' });
-    return reply.code(202).send({ ok: true });
+    if (!sent) {
+      // Nunca perder la consulta de un cliente por caída/rotación de Brevo: queda visible en /ops.
+      const emailHash = crypto.createHash('sha256').update(email).digest('hex');
+      const summary = JSON.stringify({ source: 'support', ref: ref || null, name: name || null, message: message.slice(0, 600) }).slice(0, 2000);
+      await prisma.inboundLead.upsert({
+        where: { emailHash },
+        create: { email, emailHash, name: name || null, source: 'support', summary, marketingOptIn: false },
+        update: { summary },
+      });
+      return reply.code(202).send({ ok: true, queued: true });
+    }
+    return reply.code(202).send({ ok: true, queued: false });
   });
 
   // Captura entrante del diagnóstico PDF local: requiere consentimiento y jamás entra a secuencia fría automática.

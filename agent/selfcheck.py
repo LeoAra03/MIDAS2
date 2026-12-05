@@ -75,9 +75,25 @@ def collect() -> dict:
         problems.append(f"Gemini no disponible: {gh.get('error')}")
         actions.append("Revisar GEMINI_API_KEY / GEMINI_KEY en .env.prod y cuota en Google AI Studio.")
     mc = mail.config_status()
+    brevo_live: dict[str, object] = {}
     if not mc["ready"]:
         problems.append("Envío de correo sin configurar (falta BREVO_API_KEY o SMTP + SENDER_EMAIL)")
         actions.append("Configurar BREVO_API_KEY rotada y SENDER_EMAIL verificado en .env.prod.")
+    else:
+        brevo_live = mail.live_check(4)
+        if not brevo_live.get("ok"):
+            detail = f"HTTP {brevo_live['http']}" if brevo_live.get("http") else str(brevo_live.get("error", "red"))
+            problems.append(f"Brevo no autentica ({detail}): agente, alertas y copias de diagnóstico no entregan correo")
+            actions.append("Generar nueva API key en Brevo (SMTP & API → API Keys), actualizar BREVO_API_KEY en /opt/app/.env.prod y recrear api+agent (ítem 3 de /root/ROTACION-PENDIENTE.txt).")
+    backlog_sin_borrador = 0
+    if db_ok:
+        try:
+            backlog_sin_borrador = int(db.scalar(
+                "select count(*) from agt_leads l where l.status='queued' and not l.unsub and l.email is not null "
+                "and not exists (select 1 from agt_msgs m where m.lead_id=l.id and m.status in ('draft','queued','sent'))"
+            ))
+        except Exception:
+            backlog_sin_borrador = 0
 
     # 3b. Lectura IMAP de respuestas: sin ella los seguimientos quedan bloqueados por seguridad
     imap_info: dict[str, str] = {"configured": "0", "ok": "", "checked_ts": "0", "error": ""}
@@ -131,6 +147,8 @@ def collect() -> dict:
         score -= 20
     if not mc["ready"]:
         score -= 15
+    elif brevo_live and not brevo_live.get("ok"):
+        score -= 20
     if imap_info["configured"] == "1" and imap_info["ok"] != "1":
         score -= 10
     if fails >= 2:
@@ -150,6 +168,8 @@ def collect() -> dict:
             "postgres": db_ok,
             "gemini": gh,
             "mail": mc,
+            "brevo_live": brevo_live,
+            "backlog_queued_sin_borrador": backlog_sin_borrador,
             "imap": imap_info,
             "disco_pct": disk_pct,
             "meminfo_kb": mem_info,

@@ -31,7 +31,12 @@ async function compress(job: QueueJob<{ jobId: string }>): Promise<void> {
     if (!stored.Body) throw new Error('INPUT_MISSING');
     const bytes = Buffer.from(await stored.Body.transformToByteArray());
     if (bytes.subarray(0, 1024).indexOf(Buffer.from('%PDF-')) < 0) throw new Error('INVALID_PDF');
-    const source = await PDFDocument.load(bytes);
+    let source: PDFDocument;
+    try {
+      source = await PDFDocument.load(bytes);
+    } catch {
+      throw new Error('INVALID_PDF');
+    }
     if (source.getPageCount() === 0) throw new Error('INVALID_PDF');
     await writeFile(inputPath, bytes, { mode: 0o600 });
     // /ebook (150 dpi) conserva legibilidad para impresión básica; /screen (72 dpi) degradaba documentos de texto/escaneo.

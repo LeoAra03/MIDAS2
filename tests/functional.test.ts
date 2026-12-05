@@ -228,6 +228,11 @@ test('limita el tamaño antes de aceptar un archivo mayor de 50 MB sin gastar cu
   const response = await submit(pack, oversized, 'large.pdf');
   assert.equal(response.status, 413);
   assert.deepEqual(await response.json(), { error: 'FILE_TOO_LARGE' });
+  const multiChunk = Buffer.alloc(50 * 1024 * 1024 + 65537);
+  Buffer.from('%PDF-1.7').copy(multiChunk);
+  const response2 = await submit(pack, multiChunk, 'large-chunks.pdf');
+  assert.equal(response2.status, 413, 'un exceso de varios chunks también debe dar 413 y nunca 202 truncado');
+  assert.deepEqual(await response2.json(), { error: 'FILE_TOO_LARGE' });
   const st = await (await fetch(`${api}/v1/orders/status?ref=${pack.ref}`)).json() as { remaining: number };
   assert.equal(st.remaining, 20);
 });

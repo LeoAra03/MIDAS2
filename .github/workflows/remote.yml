@@ -1,4 +1,3 @@
-$yaml = @'
 name: remote
 on:
   workflow_dispatch:
@@ -38,6 +37,3 @@ jobs:
           git add out
           git commit -m "salida ${{ github.run_id }}" || true
           git push -f origin arena/out
-'@
-$b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($yaml))
-gh api repos/LeoAra03/MIDAS2/contents/.github/workflows/remote.yml -X PUT -f message="chore: puente operativo remoto por runner" -f branch=main -f content=$b64

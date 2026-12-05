@@ -2,15 +2,43 @@ name: midas
 services:
   agent:
     build: { context: ./agent, dockerfile: Dockerfile }
-    volumes: ["./agent:/app"]
+    volumes:
+      - "./agent:/app:ro"
+      - "./PROMPT.md:/data/PROMPT.md"
+      - "agent-tmp:/tmp"
     env_file: [.env.prod]
-    environment: { PYTHONUNBUFFERED: "1", LLM_MAX_TRY: "2", LLM_COOLDOWN: "900", SEND_GAP: "6" }
+    environment:
+      PYTHONUNBUFFERED: "1"
+      PROMPT_FILE: "/data/PROMPT.md"
+      OPS_BASE_PATH: "/ops"
+      CYCLE_LOCK_FILE: "/tmp/cycle.lock"
+      CYCLE_DEADLINE: "240"
+      MANUAL_CYCLE_DEADLINE: "45"
+      RUN_EVERY_MIN: "180"
+      LLM_MAX_TRY: "1"
+      LLM_TIMEOUT: "12"
+      LLM_COOLDOWN: "300"
+      GEMINI_MODEL: "gemini-3.8-flash"
+      GEMINI_FALLBACK: "gemini-3.5-flash-lite,gemini-3.6-flash,gemini-2.5-flash-lite"
+      GUESS_INFO_EMAIL: "0"
+      SEND_GAP: "6"
+      DAILY_CAP: "15"
     depends_on: { postgres: { condition: service_healthy } }
     ports: ["127.0.0.1:8090:8080"]
+    read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    mem_limit: 240m
+    pids_limit: 64
+    mem_limit: 160m
     networks: [private, public]
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3); sys.exit(0 if r.status in (200,503) else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
   caddy:
     depends_on: [agent]
+volumes:
+  agent-tmp: {}

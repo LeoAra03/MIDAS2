@@ -1,0 +1,11 @@
+{
+  "name": "MIDAS Technologies",
+  "short_name": "MIDAS",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#05070b",
+  "theme_color": "#05070b",
+  "icons": [
+    { "src": "/brand/icon-192.png", "sizes": "192x192", "type": "image/png" }
+  ]
+}

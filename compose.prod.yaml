@@ -21,9 +21,9 @@ services:
     image: ghcr.io/leoara03/midas-api:latest
     command: ["sh","-c","npx prisma migrate deploy && npm run api"]
     env_file: [.env.prod]
-    environment: { NODE_OPTIONS: --max-old-space-size=112, NODE_ENV: production }
+    environment: { NODE_OPTIONS: --max-old-space-size=112, NODE_ENV: production, PUBLIC_BASE_URL: "https://midas-tech.duckdns.org", FRONTEND_ORIGIN: "https://midas-tech.duckdns.org,https://midas-leoara.duckdns.org" }
     depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy } }
-    read_only: false
+    read_only: true
     tmpfs: ["/tmp:size=48m,noexec,nosuid,nodev"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -36,17 +36,21 @@ services:
     env_file: [.env.prod]
     environment: { NODE_OPTIONS: --max-old-space-size=112, NODE_ENV: production, WORKER_CONCURRENCY: "1", QUEUE_RATE_MAX: "2" }
     depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy } }
-    read_only: false
+    read_only: true
     tmpfs: ["/tmp:size=256m,noexec,nosuid,nodev"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 220m
     networks: [private]
     restart: unless-stopped
+  # Opcional (--profile nginx): Caddy ya sirve /opt/site directamente; no se levanta por defecto para ahorrar RAM.
   web:
     image: ghcr.io/leoara03/midas-web:latest
-    read_only: false
-    tmpfs: [/var/cache/nginx, /var/run]
+    profiles: ["nginx"]
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run, /tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     mem_limit: 40m
     networks: [private]
     restart: unless-stopped
@@ -54,8 +58,8 @@ services:
     image: caddy:2-alpine
     env_file: [.env.prod]
     ports: ["80:80","443:443","443:443/udp"]
-    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro","/opt/site:/srv:ro","caddydata:/data","caddyconfig:/config"]
-    depends_on: [api, web]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro","/opt/site:/opt/site:ro","caddydata:/data","caddyconfig:/config"]
+    depends_on: [api]
     mem_limit: 48m
     networks: [private, public]
     restart: unless-stopped

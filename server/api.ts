@@ -7,8 +7,11 @@ import { Queue } from 'bullmq';
 import IORedis from 'ioredis';
 import { PrismaClient } from '@prisma/client';
 import { GetObjectCommand } from '@aws-sdk/client-s3';
-import { deleteObject, ensureBucket, s3, storePdf, bucketName } from './storage';
-import { registerPayments } from './payments';
+import { bucketName, deleteObject, ensureBucket, s3, storePdf } from './storage';
+import { registerPayments, siteBase } from './payments';
+import { registerOutreach } from './outreach';
+import { buildHealth } from './health';
+import { PRODUCTS } from './catalog';
 import { hashJobToken, newJobToken, safePdfName, signDownload, tokenMatches, validDownloadSignature } from './auth';
 
 const MAX_FILE_BYTES = Number(process.env.MAX_FILE_BYTES ?? 50 * 1024 * 1024);
@@ -19,7 +22,7 @@ if (process.env.NODE_ENV === 'production' && (!configuredDownloadSecret || confi
 }
 const DOWNLOAD_SECRET = configuredDownloadSecret ?? 'local-only-filekit-download-secret-change-this';
 const REDIS_URL = process.env.REDIS_URL ?? 'redis://localhost:6379';
-const PUBLIC_API_URL = process.env.PUBLIC_API_URL ?? `http://localhost:${process.env.PORT ?? 4000}`;
+const PUBLIC_API_URL = (process.env.PUBLIC_API_URL ?? (process.env.NODE_ENV === 'production' ? siteBase() : `http://localhost:${process.env.PORT ?? 4000}`)).replace(/\/+$/, '');
 const prisma = new PrismaClient();
 const redis = new IORedis(REDIS_URL, { maxRetriesPerRequest: null });
 const queue = new Queue('pdf-compression', { connection: redis });
@@ -30,7 +33,7 @@ await app.register(helmet, {
     directives: {
       defaultSrc: ["'self'"],
       baseUri: ["'self'"],
-      connectSrc: ["'self'", 'http://localhost:4000', 'http://127.0.0.1:4000'],
+      connectSrc: process.env.NODE_ENV === 'production' ? ["'self'"] : ["'self'", 'http://localhost:4000', 'http://127.0.0.1:4000'],
       fontSrc: ["'self'", 'data:'],
       formAction: ["'self'"],
       frameAncestors: ["'none'"],
@@ -42,7 +45,12 @@ await app.register(helmet, {
   },
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 });
-await app.register(cors, { origin: (process.env.FRONTEND_ORIGIN ?? 'http://localhost:8080').split(',') });
+await app.register(cors, {
+  origin: (process.env.FRONTEND_ORIGIN ?? 'https://midas-tech.duckdns.org,https://midas-leoara.duckdns.org,http://localhost:8080')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean),
+});
 await app.register(rateLimit, { max: 5000, timeWindow: '1 minute' });
 await app.register(multipart, { limits: { fileSize: MAX_FILE_BYTES, files: 1, fields: 0, parts: 1 } });
 
@@ -79,10 +87,22 @@ async function expireIfDue(job: Awaited<ReturnType<typeof prisma.job.findUnique>
   return prisma.job.findUnique({ where: { id: job.id } });
 }
 
+function extractJobToken(request: FastifyRequest): string | undefined {
+  const header = request.headers['x-job-token'];
+  if (typeof header === 'string' && header) return header;
+  const auth = request.headers.authorization;
+  if (typeof auth === 'string' && auth.startsWith('Bearer ')) return auth.slice(7).trim();
+  return undefined;
+}
+
 async function authorizedJob(id: string, request: FastifyRequest, reply: FastifyReply) {
-  const supplied = request.headers['x-job-token'];
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    await reply.code(404).send({ error: 'JOB_NOT_FOUND' });
+    return null;
+  }
+  const supplied = extractJobToken(request);
   const job = await prisma.job.findUnique({ where: { id } });
-  if (!job || typeof supplied !== 'string' || !tokenMatches(supplied, job.tokenHash)) {
+  if (!job || !supplied || !tokenMatches(supplied, job.tokenHash)) {
     await reply.code(404).send({ error: 'JOB_NOT_FOUND' });
     return null;
   }
@@ -98,28 +118,38 @@ function mediaTypeIsPdf(bytes: Buffer): boolean {
   return bytes.subarray(0, 1024).includes(Buffer.from('%PDF-'));
 }
 
+app.get('/health/live', async () => ({ status: 'ok' }));
+
 app.get('/health', async (_request, reply) => {
-  await prisma.$queryRaw`SELECT 1`;
-  await redis.ping();
-  await s3.send(new GetObjectCommand({ Bucket: bucketName, Key: '__healthcheck_missing__' })).catch((error: unknown) => {
-    const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
-    if (status !== 404 && status !== 403) throw error;
-  });
-  return reply.send({ status: 'ok' });
+  const { healthy, body } = await buildHealth(prisma, redis);
+  return reply.code(healthy ? 200 : 503).send(body);
 });
 
 app.post('/v1/jobs', {
   config: { rateLimit: { max: 200, timeWindow: '1 minute' } },
 }, async (request, reply) => {
-  const t = request.headers["x-order-token"];
-  if (typeof t !== "string") return reply.code(402).send({ error: "PAYMENT_REQUIRED" });
-  const paid = (await prisma.order.findMany({ where: { status: "PAID", expiresAt: { gt: new Date() } } })).find(o => o.tokenHash && tokenMatches(t, o.tokenHash));
-  if (!paid) return reply.code(402).send({ error: "PAYMENT_REQUIRED" });
-  if (paid.usedFiles >= paid.maxFiles) return reply.code(402).send({ error: "QUOTA_EXHAUSTED" });
-  await prisma.order.update({ where: { id: paid.id }, data: { usedFiles: { increment: 1 } } });
+  const t = request.headers['x-order-token'];
+  if (typeof t !== 'string' || t.length > 128) return reply.code(402).send({ error: 'PAYMENT_REQUIRED' });
+  // Búsqueda O(1) por hash SHA-256 del token de orden (índice único).
+  const paid = await prisma.order.findUnique({ where: { tokenHash: hashJobToken(t) } });
+  if (!paid || paid.status !== 'PAID' || paid.expiresAt <= new Date()) {
+    return reply.code(402).send({ error: 'PAYMENT_REQUIRED' });
+  }
+  if (PRODUCTS[paid.plan]?.kind !== 'pdf_pack' || paid.maxFiles <= 0) {
+    return reply.code(400).send({ error: 'PLAN_NOT_DOCUMENTAL' });
+  }
+
   const upload = await request.file();
   if (!upload) return reply.code(400).send({ error: 'FILE_REQUIRED' });
-  const bytes = await upload.toBuffer();
+  let bytes: Buffer;
+  try {
+    bytes = await upload.toBuffer();
+  } catch (err) {
+    if ((err as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') {
+      return reply.code(413).send({ error: 'FILE_TOO_LARGE' });
+    }
+    throw err;
+  }
   if (bytes.length > MAX_FILE_BYTES) return reply.code(413).send({ error: 'FILE_TOO_LARGE' });
   if (bytes.length === 0) return reply.code(400).send({ error: 'EMPTY_FILE' });
   if (!mediaTypeIsPdf(bytes)) return reply.code(415).send({ error: 'INVALID_PDF' });
@@ -128,7 +158,7 @@ app.post('/v1/jobs', {
   const token = newJobToken();
   const inputKey = `input/${id}.pdf`;
   const outputName = safePdfName(upload.filename);
-  const expiresAt = new Date(Date.now() + JOB_TTL_SECONDS * 1000);
+  const expiresAt = new Date(Math.min(Date.now() + JOB_TTL_SECONDS * 1000, paid.expiresAt.getTime()));
   await storePdf(inputKey, bytes);
   try {
     const job = await prisma.job.create({
@@ -141,7 +171,24 @@ app.post('/v1/jobs', {
       removeOnComplete: true,
       removeOnFail: true,
     });
-    return reply.code(202).send({ id: job.id, token, status: job.status.toLowerCase(), expiresAt: job.expiresAt.toISOString() });
+    // Descuento atómico del cupo SOLO después de validar y encolar correctamente.
+    const consumed = await prisma.order.updateMany({
+      where: { id: paid.id, status: 'PAID', expiresAt: { gt: new Date() }, usedFiles: { lt: paid.maxFiles } },
+      data: { usedFiles: { increment: 1 } },
+    });
+    if (consumed.count === 0) {
+      await queue.remove(id).catch(() => undefined);
+      await prisma.job.deleteMany({ where: { id } });
+      await deleteObject(inputKey);
+      return reply.code(402).send({ error: 'QUOTA_EXHAUSTED' });
+    }
+    return reply.code(202).send({
+      id: job.id,
+      token,
+      status: job.status.toLowerCase(),
+      remaining: Math.max(0, paid.maxFiles - paid.usedFiles - 1),
+      expiresAt: job.expiresAt.toISOString(),
+    });
   } catch (error) {
     await deleteObject(inputKey);
     await prisma.job.deleteMany({ where: { id } });
@@ -214,6 +261,7 @@ async function expireJobs(): Promise<void> {
 }
 
 registerPayments(app, prisma);
+registerOutreach(app, prisma);
 await ensureBucket();
 await app.listen({ port: Number(process.env.PORT ?? 4000), host: '0.0.0.0' });
 const cleanupInterval = setInterval(() => {

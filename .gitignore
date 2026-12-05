@@ -1,12 +1,20 @@
-# Entorno
+# Entorno y secretos (nunca versionar)
 .env
 .env.*
 !.env.example
-tools/puter-proxy/.env
+!.env.*.example
 secrets/
 *.pem
 *.key
 *.crt
+id_*
+
+# Respaldos y artefactos temporales de parches
+*.bak
+*.bak.*
+*.orig
+*.rej
+_probe*
 
 # Datos locales
 data/
@@ -14,20 +22,24 @@ pgdata/
 miniodata/
 redisdata/
 uploads/
+backups/
 *.dump
+*.sql
+!prisma/migrations/**/*.sql
 *.sql.gz
 
 # Logs
 *.log
 logs/
 
-# Node
+# Node / Next
 node_modules/
 dist/
 build/
 out/
 .next/
 .cache/
+*.tsbuildinfo
 npm-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
@@ -42,7 +54,7 @@ venv/
 .mypy_cache/
 .ruff_cache/
 
-# Sistema
+# Sistema / IDE
 .DS_Store
 Thumbs.db
 *.swp
@@ -51,11 +63,6 @@ Thumbs.db
 !.vscode/settings.json
 !.vscode/extensions.json
 
-# Docker
+# Docker local
 docker-compose.override.yml
-.env.prod
-node_modules
-
-.env
-.env.prod
-.env.prod.*
+tools/puter-proxy/.env

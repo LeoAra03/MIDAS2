@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -34,12 +34,25 @@ async function compress(job: QueueJob<{ jobId: string }>): Promise<void> {
     const source = await PDFDocument.load(bytes);
     if (source.getPageCount() === 0) throw new Error('INVALID_PDF');
     await writeFile(inputPath, bytes, { mode: 0o600 });
+    // /ebook (150 dpi) conserva legibilidad para impresión básica; /screen (72 dpi) degradaba documentos de texto/escaneo.
     await execFileAsync('gs', [
-      '-dSAFER','-dBufferSpace=2000000','-dMaxBitmap=100000000','-dBufferSpace=2000000','-dMaxBitmap=100000000', '-dBATCH', '-dNOPAUSE', '-dQUIET', '-sDEVICE=pdfwrite',
-      '-dCompatibilityLevel=1.5', '-dPDFSETTINGS=/screen', `-sOutputFile=${outputPath}`, inputPath,
+      '-dSAFER', '-dBufferSpace=2000000', '-dMaxBitmap=100000000', '-dBATCH', '-dNOPAUSE', '-dQUIET', '-sDEVICE=pdfwrite',
+      '-dCompatibilityLevel=1.5', '-dPDFSETTINGS=/ebook', '-dDetectDuplicateImages=true', '-dCompressFonts=true', '-dSubsetFonts=true',
+      `-sOutputFile=${outputPath}`, inputPath,
     ], { timeout: Number(process.env.JOB_TIMEOUT_MS ?? 120_000), maxBuffer: 1024 * 1024, killSignal: 'SIGKILL' });
-    const output = await readFile(outputPath);
-    if (output.length < 6 || output.subarray(0, 1024).indexOf(Buffer.from('%PDF-')) < 0) throw new Error('INVALID_OUTPUT');
+    const gsOutput = await readFile(outputPath);
+    if (gsOutput.length < 6 || gsOutput.subarray(0, 1024).indexOf(Buffer.from('%PDF-')) < 0) throw new Error('INVALID_OUTPUT');
+    // Nunca entregar un PDF más pesado que el original: compara contra reescritura con object streams y contra el original.
+    let output = gsOutput;
+    if (gsOutput.length >= bytes.length) {
+      try {
+        const rewritten = Buffer.from(await source.save({ useObjectStreams: true }));
+        if (rewritten.subarray(0, 1024).indexOf(Buffer.from('%PDF-')) >= 0 && rewritten.length < output.length) output = rewritten;
+      } catch {
+        // Si pdf-lib no puede reescribir (p. ej. formularios XFA raros), se compara contra el original.
+      }
+      if (bytes.length < output.length) output = bytes;
+    }
     if (output.length > Number(process.env.MAX_FILE_BYTES ?? 50 * 1024 * 1024)) throw new Error('OUTPUT_TOO_LARGE');
     const outputKey = `output/${record.id}.pdf`;
     await storePdf(outputKey, output);

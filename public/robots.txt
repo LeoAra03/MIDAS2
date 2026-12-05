@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /ops/
+
+Sitemap: https://midas-tech.duckdns.org/sitemap.xml

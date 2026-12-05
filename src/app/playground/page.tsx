@@ -1,123 +1,204 @@
 'use client';
 
-import Script from 'next/script';
-import { FormEvent, useState } from 'react';
+import Link from 'next/link';
+import { Suspense, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Brand } from '../../components/Brand';
+import { captureAttribution } from '../../lib/attribution';
 
-const MODEL = 'anthropic/claude-fable-5-2';
-const REQUEST_TIMEOUT_MS = 270_000;
-
-const DEFAULT_SYSTEM_PROMPT = `Eres un asistente de programación para MIDAS2.
-Responde en español, explica las decisiones brevemente y entrega código listo para revisar.
-No inventes archivos, APIs ni resultados de pruebas. Si falta contexto, dilo claramente.`;
-
-type PuterStreamPart = { text?: string };
-
-declare global {
-  interface Window {
-    puter?: {
-      ai: {
-        chat: (
-          prompt: string,
-          options: { model: string; stream: true; system_prompt?: string },
-        ) => Promise<AsyncIterable<PuterStreamPart>>;
-      };
-    };
-  }
+interface Finding {
+  title: string;
+  level: 'ok' | 'warn' | 'bad';
+  detail: string;
 }
 
-export default function PlaygroundPage() {
-  const [prompt, setPrompt] = useState('');
-  const [systemPrompt, setSystemPrompt] = useState(DEFAULT_SYSTEM_PROMPT);
-  const [answer, setAnswer] = useState('');
-  const [error, setError] = useState('');
+interface Report {
+  name: string;
+  bytes: number;
+  pages: number;
+  kbPerPage: number;
+  findings: Finding[];
+}
+
+function mb(bytes: number): string {
+  return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+async function analyzePdf(file: File): Promise<Report> {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const { PDFDocument, EncryptedPDFError } = await import('pdf-lib');
+  const findings: Finding[] = [];
+
+  // 1. Peso frente a límites habituales de portales
+  const sizeMb = file.size / (1024 * 1024);
+  if (sizeMb > 25) findings.push({ title: '1. Peso y portales', level: 'bad', detail: `${mb(file.size)}: supera incluso el límite típico de 25 MB de correo y muchos portales públicos.` });
+  else if (sizeMb > 10) findings.push({ title: '1. Peso y portales', level: 'warn', detail: `${mb(file.size)}: pasa el límite de 25 MB, pero rebota en portales de 10 MB (frecuente en licitaciones y aseguradoras).` });
+  else findings.push({ title: '1. Peso y portales', level: 'ok', detail: `${mb(file.size)}: entra en los límites habituales de 10, 20 y 25 MB.` });
+
+  // 5. Contenido activo (búsqueda de marcadores PDF en bytes)
+  const latin = new TextDecoder('latin1').decode(buf);
+  const active: string[] = [];
+  if (/\/JavaScript|\/JS\b/.test(latin)) active.push('JavaScript embebido');
+  if (/\/Launch\b/.test(latin)) active.push('acciones /Launch');
+  if (/\/EmbeddedFile\b/.test(latin)) active.push('archivos adjuntos internos');
+  const hasForm = /\/AcroForm\b/.test(latin);
+  if (active.length) findings.push({ title: '5. Contenido activo / adjuntos', level: 'warn', detail: `Detectado: ${active.join(', ')}. Varios portales rechazan PDFs con scripts o adjuntos por seguridad.` });
+  else findings.push({ title: '5. Contenido activo / adjuntos', level: 'ok', detail: hasForm ? 'Sin JavaScript ni adjuntos ejecutables. Contiene formulario rellenable (AcroForm); al comprimir conviene validar los campos.' : 'Sin JavaScript, acciones /Launch ni adjuntos embebidos detectados.' });
+
+  let doc;
+  try {
+    doc = await PDFDocument.load(buf, { ignoreEncryption: false, updateMetadata: false });
+  } catch (err) {
+    if (err instanceof EncryptedPDFError || (err instanceof Error && /encrypt/i.test(err.message))) {
+      findings.push({ title: '2–4. Lectura de estructura', level: 'bad', detail: 'El PDF exige contraseña de apertura. Un compresor sin privilegios no puede procesarlo hasta que exportes una copia sin contraseña.' });
+      return { name: file.name, bytes: file.size, pages: 0, kbPerPage: 0, findings };
+    }
+    throw err;
+  }
+
+  const pages = doc.getPageCount();
+  if (pages === 0) {
+    findings.push({ title: '2. Estructura y páginas', level: 'bad', detail: 'El documento no contiene páginas válidas.' });
+    return { name: file.name, bytes: file.size, pages: 0, kbPerPage: 0, findings };
+  }
+
+  const sizes = new Set(doc.getPages().map((p) => `${Math.round(p.getWidth())}x${Math.round(p.getHeight())}`));
+  findings.push({
+    title: '2. Estructura y páginas',
+    level: sizes.size > 2 ? 'warn' : 'ok',
+    detail: `${pages} página(s) legible(s) en ${sizes.size} formato(s) distinto(s).${sizes.size > 2 ? ' Mezclar tamaños puede descuadrar anexos en portales judiciales.' : ' Formato uniforme.'}`,
+  });
+
+  findings.push({ title: '3. Cifrado de apertura', level: 'ok', detail: 'Se abre sin contraseña; es apto para procesamiento automatizado.' });
+
+  const meta: string[] = [];
+  const author = doc.getAuthor();
+  const creator = doc.getCreator();
+  const producer = doc.getProducer();
+  const title = doc.getTitle();
+  if (author) meta.push(`Autor: “${author}”`);
+  if (creator) meta.push(`Creador: “${creator}”`);
+  if (producer) meta.push(`Productor: “${producer}”`);
+  if (title) meta.push(`Título: “${title}”`);
+  findings.push({
+    title: '4. Metadatos de privacidad',
+    level: author ? 'warn' : 'ok',
+    detail: meta.length
+      ? `${meta.join(' · ')}. Si “Autor” expone tu nombre de usuario o equipo interno, conviene limpiarlo antes de presentar.`
+      : 'No expone autor ni metadatos descriptivos.',
+  });
+
+  const kbPerPage = Math.round(file.size / pages / 1024);
+  if (kbPerPage >= 400 && sizeMb > 1) {
+    findings.push({ title: '6. Densidad por página', level: 'warn', detail: `~${kbPerPage} KB/página: patrón típico de escaneo o imágenes sin optimizar. Alta probabilidad de reducir peso de forma importante.` });
+  } else if (kbPerPage < 80) {
+    findings.push({ title: '6. Densidad por página', level: 'ok', detail: `~${kbPerPage} KB/página: ya es liviano (predomina texto vectorial o imágenes comprimidas). La ganancia adicional puede ser menor.` });
+  } else {
+    findings.push({ title: '6. Densidad por página', level: 'ok', detail: `~${kbPerPage} KB/página: densidad moderada; la reducción depende de la resolución de las imágenes internas.` });
+  }
+
+  findings.sort((a, b) => Number(a.title[0]) - Number(b.title[0]));
+  return { name: file.name, bytes: file.size, pages, kbPerPage, findings };
+}
+
+function PlaygroundInner() {
+  const params = useSearchParams();
+  const [report, setReport] = useState<Report | null>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const o = params.get('o');
+  const v = params.get('v');
+  const suffix = o ? `?plan=p05&o=${encodeURIComponent(o)}${v ? `&v=${encodeURIComponent(v)}` : ''}` : '?plan=p05';
+  const suffixSec = o ? `?plan=p120&o=${encodeURIComponent(o)}${v ? `&v=${encodeURIComponent(v)}` : ''}` : '?plan=p120';
 
-  async function ask(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!prompt.trim() || busy) return;
+  useEffect(() => { captureAttribution(window.location.search); }, []);
 
+  async function onFile(file: File) {
+    setError(''); setReport(null);
+    if (file.size > 150 * 1024 * 1024) { setError('Para el análisis local en navegador el máximo es 150 MB.'); return; }
+    if (file.size < 5 || !new TextDecoder().decode(new Uint8Array(await file.slice(0, 1024).arrayBuffer())).includes('%PDF-')) {
+      setError('El archivo no tiene cabecera PDF válida.'); return;
+    }
     setBusy(true);
-    setAnswer('');
-    setError('');
-
     try {
-      if (!window.puter?.ai) {
-        throw new Error('PUTER_NOT_READY');
-      }
-
-      const request = window.puter.ai.chat(prompt.trim(), {
-        model: MODEL,
-        stream: true,
-        system_prompt: systemPrompt.trim() || undefined,
-      });
-      const timeout = new Promise<never>((_, reject) => {
-        window.setTimeout(() => reject(new Error('TIMEOUT')), REQUEST_TIMEOUT_MS);
-      });
-      const response = await Promise.race([request, timeout]);
-      let output = '';
-
-      for await (const part of response) {
-        output += part.text ?? '';
-        setAnswer(output);
-      }
-    } catch (cause) {
-      const code = cause instanceof Error ? cause.message : 'UNKNOWN_ERROR';
-      const messages: Record<string, string> = {
-        PUTER_NOT_READY: 'Puter.js todavía no está listo. Recarga la página e inténtalo de nuevo.',
-        TIMEOUT: 'La solicitud superó el límite de 270 segundos.',
-      };
-      setError(messages[code] ?? 'No se pudo completar la solicitud. Comprueba tu sesión de Puter.');
+      setReport(await analyzePdf(file));
+    } catch {
+      setError('No pudimos leer la estructura del PDF: puede estar corrupto o truncado.');
     } finally {
       setBusy(false);
     }
   }
 
+  const needsCompression = report?.findings.some((f) => (f.title.startsWith('1.') || f.title.startsWith('6.')) && f.level !== 'ok');
+
   return (
     <>
-      <Script src="https://js.puter.com/v2/" strategy="afterInteractive" />
-      <main className="playground-shell">
-        <header className="playground-header">
-          <a className="wordmark" href="/" aria-label="FILEKIT inicio"><span className="mark">F</span>filekit</a>
-          <a className="back-link" href="/">Volver a FILEKIT</a>
-        </header>
+      <header className="topbar">
+        <div className="wrap topbar-inner">
+          <Brand />
+          <Link href="/" className="btn-outline btn-sm">← Volver al catálogo</Link>
+        </div>
+      </header>
+      <main className="wrap prose" id="contenido" style={{ maxWidth: 920 }}>
+        <span className="pill"><span className="dot" aria-hidden="true" />100% local en tu navegador · El archivo no se sube</span>
+        <h1>Diagnóstico PDF de 6 puntos</h1>
+        <p>
+          Analiza peso frente a límites de portales, estructura de páginas, cifrado, metadatos de privacidad, contenido activo y densidad por página.
+          Todo se calcula con <span className="mono">pdf-lib</span> dentro de esta pestaña: puedes desconectarte de Internet antes de elegir el archivo y funciona igual.
+        </p>
 
-        <section className="playground-hero">
-          <p className="eyebrow">EXPERIMENTO · PUTER.JS</p>
-          <h1>Laboratorio de prompts</h1>
-          <p>Prueba Claude Fable 5.2 desde el navegador. Puter puede pedirte iniciar sesión y el consumo se carga a tu cuenta.</p>
-        </section>
+        <label className="dropzone" style={{ marginTop: 24 }}>
+          <strong style={{ fontSize: 16 }}>{busy ? 'Analizando estructura del PDF…' : 'Elegir un PDF para analizar (hasta 150 MB)'}</strong>
+          <span className="hint">Ningún byte de tu documento sale de tu dispositivo.</span>
+          <input type="file" accept=".pdf,application/pdf" disabled={busy} style={{ display: 'none' }} onChange={(e) => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = ''; }} />
+        </label>
 
-        <form className="prompt-grid" onSubmit={ask}>
-          <label className="prompt-panel">
-            <span>Prompt de sistema</span>
-            <textarea value={systemPrompt} onChange={(event) => setSystemPrompt(event.target.value)} rows={8} />
-          </label>
-          <label className="prompt-panel">
-            <span>Tu solicitud</span>
-            <textarea
-              value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
-              placeholder="Describe qué quieres que resuelva el pseudo modelo…"
-              rows={8}
-              required
-            />
-            <button className="button button-primary" type="submit" disabled={busy || !prompt.trim()}>
-              {busy ? <><span className="spinner" /> Generando…</> : 'Ejecutar prompt ↗'}
-            </button>
-          </label>
-        </form>
+        {error && <div className="alert err" role="alert">{error}</div>}
 
-        <section className="response-panel" aria-live="polite">
-          <div className="response-heading">
-            <span>Respuesta</span>
-            <code>{MODEL}</code>
-          </div>
-          {answer ? <pre>{answer}</pre> : <p className="response-empty">{busy ? 'Esperando tokens…' : 'La respuesta aparecerá aquí.'}</p>}
-        </section>
+        {report && (
+          <section style={{ marginTop: 24 }} aria-live="polite">
+            <div className="workspace" style={{ marginTop: 0 }}>
+              <div className="workspace-head">
+                <div>
+                  <span className="badge">Informe local</span>
+                  <h2 style={{ marginTop: 8, fontSize: 20, wordBreak: 'break-all' }}>{report.name}</h2>
+                </div>
+                <div className="price"><strong>{mb(report.bytes)}</strong><span>{report.pages > 0 ? `${report.pages} págs. · ~${report.kbPerPage} KB/pág.` : 'sin páginas legibles'}</span></div>
+              </div>
+              <div style={{ display: 'grid', gap: 10, marginTop: 18 }}>
+                {report.findings.map((f) => (
+                  <div key={f.title} className={`alert ${f.level === 'bad' ? 'err' : f.level === 'warn' ? 'gold' : 'ok'}`} style={{ marginTop: 0 }}>
+                    <strong>{f.title}</strong>
+                    <div style={{ marginTop: 4 }}>{f.detail}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
 
-        {error && <p className="error-message" role="alert">{error}</p>}
-        <p className="playground-note">No pegues claves, contraseñas, datos personales ni código privado en este experimento.</p>
+            <div className="callout" style={{ marginTop: 22 }}>
+              <div>
+                <span className="eyebrow">Siguiente paso</span>
+                <h3>{needsCompression ? 'Optimiza hasta 20 PDFs por $5 USD con activación inmediata.' : '¿Necesitas revisar seguridad y cumplimiento de tu sitio o flujo?'}</h3>
+                <p>{needsCompression
+                  ? 'Sube tus archivos a un worker aislado con Ghostscript -dSAFER, descarga el resultado con el ahorro medido en bytes y purga inmediata o automática a las 24 h.'
+                  : 'El diagnóstico técnico de 6 puntos revisa TLS, cabeceras, SPF/DKIM/DMARC, superficie expuesta y brechas de datos con evidencia reproducible en 48 h.'}</p>
+              </div>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <Link href={`/${suffix}`} className="btn-gold">Comprimir 20 PDFs · $5 USD</Link>
+                <Link href={`/${suffixSec}`} className="btn-outline">Diagnóstico técnico · $120 USD</Link>
+              </div>
+            </div>
+          </section>
+        )}
       </main>
     </>
+  );
+}
+
+export default function PlaygroundPage() {
+  return (
+    <Suspense fallback={<div style={{ minHeight: '100vh', background: '#05070b' }} />}>
+      <PlaygroundInner />
+    </Suspense>
   );
 }

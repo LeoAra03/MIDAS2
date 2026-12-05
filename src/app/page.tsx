@@ -1,229 +1,362 @@
 'use client';
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { PRODUCTS, formatClp, formatUsd, type Pillar, type Product } from '../../server/catalog';
+import { Brand } from '../components/Brand';
+import { CheckoutModal } from '../components/CheckoutModal';
+import { OrderLookupModal } from '../components/OrderLookupModal';
+import { OrderWorkspace } from '../components/OrderWorkspace';
+import { SupportForm } from '../components/SupportForm';
+import { SystemHealth } from '../components/SystemHealth';
+import { useMotionFx } from '../components/useMotionFx';
+import { captureAttribution } from '../lib/attribution';
+import type { PaymentCapabilities } from '../lib/api-types';
 
-type Pillar = 'docs' | 'labs' | 'security';
-interface Item { id:string; planKey:string; pillar:Pillar; badge:string; name:string; price:string; desc:string; cta:string }
-
-const ITEMS: Item[] = [
-  { id:'p05', planKey:'p05', pillar:'docs', badge:'ENTRADA · 20 ARCHIVOS', name:'Pack Compresión PDF (20 documentos)', price:'$5 USD', desc:'Reduce el peso de expedientes, balances y contratos sin perder nitidez. Borrado automático en 24 h.', cta:'Comprar pack' },
-  { id:'p29', planKey:'p29', pillar:'security', badge:'EXPRESS · 24 H', name:'Auditoría Express de un Flujo', price:'$29 USD', desc:'Revisión de un proceso puntual: cuello de botella, riesgo y plan de corrección en una página.', cta:'Auditar flujo' },
-  { id:'p49', planKey:'p49', pillar:'docs', badge:'WEB · 72 H', name:'Landing de una Sección', price:'$49 USD', desc:'Página de captación rápida, responsive, con formulario y analítica básica.', cta:'Contratar landing' },
-  { id:'p79', planKey:'p79', pillar:'labs', badge:'AUTOMATIZACIÓN · 1 FLUJO', name:'Automatización Simple (n8n / Make)', price:'$79 USD', desc:'Un flujo que conecta tus herramientas y elimina trabajo manual repetitivo.', cta:'Automatizar' },
-  { id:'p120', planKey:'p120', pillar:'security', badge:'MIDAS SECURITY · 48 H', name:'Diagnóstico Técnico y Cumplimiento (6 puntos)', price:'$120 USD', desc:'TLS, cabeceras, SPF/DMARC, superficie expuesta, brechas de datos y plan priorizado.', cta:'Iniciar diagnóstico' },
-  { id:'p190', planKey:'p190', pillar:'labs', badge:'MIDAS LABS · ATENCIÓN', name:'Agente de Atención WhatsApp / Telegram', price:'$190 USD', desc:'Asistente que responde, clasifica consultas y deriva a humano con contexto.', cta:'Implementar agente' },
-  { id:'p350', planKey:'p350', pillar:'labs', badge:'MIDAS LABS · LLAVE EN MANO', name:'Implementación de Agente Completa', price:'$350 USD', desc:'Agente operativo con base documental, agenda y flujos internos integrados.', cta:'Solicitar implementación' },
-  { id:'p450', planKey:'p450', pillar:'labs', badge:'DATOS · PIPELINE', name:'Scraping y Pipeline de Datos', price:'$450 USD', desc:'Extracción programada, normalización y entrega en base o CSV con monitoreo.', cta:'Construir pipeline' },
-  { id:'p690', planKey:'p690', pillar:'labs', badge:'SISTEMA COMPLETO', name:'Sistema Completo: web + pagos + agente', price:'$690 USD', desc:'Sitio, checkout y agente funcionando juntos, con despliegue y traspaso.', cta:'Contratar sistema' },
-];
+const CATALOG = Object.values(PRODUCTS).sort((a, b) => a.usd - b.usd);
 
 const Ico = ({ d }: { d: string }) => (
-  <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
+  <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 );
-const I_DOC = 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5';
+const I_DOC = 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4';
 const I_CHIP = 'M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2M7 7h10v10H7z';
 const I_SHIELD = 'M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6zM9.4 12l1.9 1.9 3.4-3.7';
-function Logo() {
-  return (
-    <svg width="30" height="30" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-      <polygon points="18,2 33,10.5 33,25.5 18,34 3,25.5 3,10.5" stroke="#D4AF37" strokeWidth="1.7" fill="#0B1017" />
-      <path d="M9.5 23.5V12.5L18 19.5L26.5 12.5V23.5" stroke="#F5D76E" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
+
+function minPrice(pillar: Pillar): Product {
+  return CATALOG.filter((p) => p.pillar === pillar).reduce((min, p) => (p.usd < min.usd ? p : min));
 }
 
-function App() {
+function HomeApp() {
   const params = useSearchParams();
-  const ref = params.get('ref')?.trim() || '';
+  const queryRef = params.get('ref')?.trim().toUpperCase() || '';
+  const [activeRef, setActiveRef] = useState(queryRef);
   const [tab, setTab] = useState<'all' | Pillar>('all');
-  const [status, setStatus] = useState<'none'|'loading'|'paid'|'pending'|'expired'>('none');
-  const [token, setToken] = useState('');
-  const [rem, setRem] = useState<number|null>(null);
-  const [jState, setJState] = useState<'idle'|'uploading'|'processing'|'done'|'error'>('idle');
-  const [jMsg, setJMsg] = useState('');
-  const [pct, setPct] = useState(0);
-  const [usdt, setUsdt] = useState<{address:string;memo:string;usd:number}|null>(null);
-  const [dl, setDl] = useState('');
-  const [modal, setModal] = useState<Item|null>(null);
-  const [coupon, setCoupon] = useState('');
-  const [buying, setBuying] = useState(false);
-  const [err, setErr] = useState('');
+  const [selected, setSelected] = useState<Product | null>(null);
+  const [lookupOpen, setLookupOpen] = useState(false);
+  const [capabilities, setCapabilities] = useState<PaymentCapabilities | null>(null);
+  const cancelled = params.get('cancelled') === '1';
+
+  useMotionFx([tab, activeRef]);
+
+  useEffect(() => { setActiveRef(queryRef); }, [queryRef]);
 
   useEffect(() => {
-    if (!ref) { setStatus('none'); return; }
-    let ok = true; setStatus('loading');
-    fetch(`/v1/orders/status?ref=${encodeURIComponent(ref)}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d) => {
-        if (!ok) return;
-        if (d.status === 'paid' && d.token) { setStatus('paid'); setToken(d.token); if (typeof d.remaining === 'number') setRem(d.remaining); }
-        else setStatus(d.status === 'expired' ? 'expired' : 'pending');
-      })
-      .catch(() => { if (ok) setStatus('pending'); });
-    return () => { ok = false; };
-  }, [ref]);
+    captureAttribution(window.location.search);
+    fetch('/v1/products')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { payments?: PaymentCapabilities } | null) => { if (d?.payments) setCapabilities(d.payments); })
+      .catch(() => undefined);
 
-  const list = useMemo(() => (tab === 'all' ? ITEMS : ITEMS.filter((x) => x.pillar === tab)), [tab]);
-  async function handleFile(file: File) {
-    if (!token) return;
-    setJState('uploading'); setJMsg(`Subiendo "${file.name}"...`); setPct(25); setDl('');
-    try {
-      const fd = new FormData(); fd.append('file', file);
-      const r = await fetch('/v1/jobs', { method: 'POST', headers: { 'x-order-token': token }, body: fd });
-      if (!r.ok) { setJState('error'); setJMsg('No se pudo procesar (máx. 20 MB o sin cupo).'); setPct(0); return; }
-      const c = await r.json();
-      const id = c.jobId || c.id; const jt = c.jobToken || c.token;
-      setJState('processing'); setJMsg('Optimizando documento...'); setPct(60);
-      const t = window.setInterval(async () => {
-        const pr = await fetch(`/v1/jobs/${encodeURIComponent(id)}`, { headers: jt ? { Authorization: `Bearer ${jt}` } : undefined });
-        if (!pr.ok) return;
-        const st = await pr.json();
-        if (st.status === 'completed' && st.downloadUrl) {
-          window.clearInterval(t); setDl(st.downloadUrl); setJState('done'); setJMsg('Listo.'); setPct(100);
-          setRem((p) => (typeof p === 'number' && p > 0 ? p - 1 : p));
-        } else if (st.status === 'failed') { window.clearInterval(t); setJState('error'); setJMsg('Error al procesar.'); setPct(0); }
-      }, 2000);
-    } catch { setJState('error'); setJMsg('Error de red.'); setPct(0); }
-  }
+    const wantedPlan = params.get('plan');
+    if (wantedPlan && PRODUCTS[wantedPlan]) {
+      setSelected(PRODUCTS[wantedPlan]);
+      const url = new URL(window.location.href);
+      url.searchParams.delete('plan');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  async function pay(provider: string) {
-    if (!modal) return;
-    setBuying(true); setErr(''); setUsdt(null);
-    try {
-      const r = await fetch('/v1/orders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ product: modal.planKey, provider, coupon: coupon.trim() || undefined }) });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) { setErr(provider === 'usdt' ? 'USDT no habilitado todavía.' : 'No se pudo iniciar el pago.'); return; }
-      if (provider === 'usdt') { setUsdt({ address: d.address, memo: d.memo, usd: d.usd }); return; }
-      const u = d.url || d.init_point || d.initPoint;
-      if (u) { window.location.href = u; return; }
-      setErr('No se pudo iniciar el pago.');
-    } catch { setErr('Error de conexión.'); } finally { setBuying(false); }
-  }
+  const list = useMemo(() => (tab === 'all' ? CATALOG : CATALOG.filter((x) => x.pillar === tab)), [tab]);
+
+  const openOrder = useCallback((ref: string) => {
+    setLookupOpen(false);
+    setSelected(null);
+    setActiveRef(ref);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('cancelled');
+    url.searchParams.delete('provider');
+    url.searchParams.set('ref', ref);
+    window.history.replaceState(null, '', url.pathname + '?' + url.searchParams.toString());
+    window.setTimeout(() => document.getElementById('mi-orden')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  }, []);
+
+  const docsMin = minPrice('docs');
+  const secMin = minPrice('security');
+  const labsMin = minPrice('labs');
+
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'ProfessionalService',
+    name: 'MIDAS Technologies',
+    url: capabilities?.siteUrl ?? 'https://midas-tech.duckdns.org',
+    logo: 'https://midas-tech.duckdns.org/brand/icon-192.png',
+    description: 'Automatización operativa con IA, diagnóstico de seguridad y compresión documental con borrado automático en 24 horas.',
+    areaServed: 'Worldwide',
+    availableLanguage: ['es', 'en'],
+    makesOffer: CATALOG.map((p) => ({
+      '@type': 'Offer',
+      name: p.title,
+      description: p.desc,
+      priceSpecification: [
+        { '@type': 'PriceSpecification', price: p.usd, priceCurrency: 'USD' },
+        { '@type': 'PriceSpecification', price: p.clp, priceCurrency: 'CLP' },
+      ],
+    })),
+  };
+
   return (
     <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
       <header className="topbar">
         <div className="wrap topbar-inner">
-          <Link href="/" className="brand"><Logo /><span className="brand-title">MIDAS</span></Link>
-          <nav className="nav"><a href="#docs">MIDAS Docs</a><a href="#labs">MIDAS Labs</a><a href="#security">MIDAS Security</a><a href="#catalogo">Catálogo</a><a href="#soporte">Soporte Global</a></nav>
-          <button type="button" className="btn-outline" onClick={() => { setModal(ITEMS[4]); setErr(''); }}>Iniciar Diagnóstico</button>
+          <Brand />
+          <nav className="nav" aria-label="Navegación principal">
+            <a href="#soluciones">Soluciones</a>
+            <a href="#catalogo">Catálogo</a>
+            <Link href="/playground/">Diagnóstico PDF gratis</Link>
+            <a href="#proceso">Cómo trabajamos</a>
+            <a href="#garantias">Garantías</a>
+            <a href="#soporte">Soporte</a>
+          </nav>
+          <div className="top-actions">
+            <button type="button" className="btn-ghost btn-sm hide-sm" onClick={() => setLookupOpen(true)}>Mi pedido</button>
+            <button type="button" className="btn-gold btn-sm" onClick={() => setSelected(PRODUCTS.p120)}>Diagnóstico 48 h</button>
+          </div>
         </div>
       </header>
-      <main className="wrap">
-        {ref && (
-          <section className="workspace">
-            <div style={{ display:'flex', justifyContent:'space-between', flexWrap:'wrap', gap:12 }}>
-              <div><span className="badge">ORDEN VERIFICADA</span><h2 style={{ marginTop:8, fontSize:19 }}>Espacio de Procesamiento Activo</h2></div>
-              <div style={{ textAlign:'right', fontSize:13, color:'#8b98a8' }}>
-                {typeof rem === 'number' && <strong style={{ display:'block', color:'#f5d76e', fontSize:15 }}>Cupo disponible: {rem} archivos</strong>}
-                <span>Ref: {ref.slice(0,12)}...</span>
-              </div>
-            </div>
-            {status === 'loading' && <p style={{ marginTop:14 }}>Verificando orden...</p>}
-            {status === 'pending' && <p style={{ marginTop:14, color:'#f5d76e' }}>Pago pendiente de confirmación. Recarga en unos segundos si ya pagaste.</p>}
-            {status === 'expired' && <p style={{ marginTop:14, color:'#f87171' }}>Orden expirada (24 h).</p>}
-            {status === 'paid' && (
-              <>
-                <label className="dropzone">
-                  <strong style={{ fontSize:15 }}>Haz clic para seleccionar tu PDF (máx. 20 MB)</strong>
-                  <span style={{ fontSize:12, color:'#8b98a8', marginTop:6 }}>Procesamiento aislado · Borrado automático en 24 horas</span>
-                  <input type="file" accept=".pdf,application/pdf" style={{ display:'none' }} onChange={(e) => e.target.files?.[0] && void handleFile(e.target.files[0])} />
-                </label>
-                {pct > 0 && <div className="bar"><div style={{ width:`${pct}%` }} /></div>}
-                {jMsg && <p style={{ marginTop:12, fontSize:14 }}>{jMsg}</p>}
-                {jState === 'done' && dl && <div style={{ marginTop:14 }}><a href={dl} className="btn-gold">Descargar PDF Optimizado</a></div>}
-              </>
-            )}
-          </section>
+
+      <main className="wrap" id="contenido">
+        {activeRef && (
+          <>
+            {cancelled && <div className="alert gold" style={{ marginTop: 20 }}>El pago fue cancelado o quedó pendiente en la pasarela. No se realizó ningún cobro adicional; puedes reintentar abajo.</div>}
+            <OrderWorkspace refCode={activeRef} onReorder={(key) => PRODUCTS[key] && setSelected(PRODUCTS[key])} />
+          </>
         )}
+
         <section className="hero">
           <div>
-            <span className="pill">PRIVACIDAD GLOBAL · BORRADO AUTOMÁTICO EN 24 H · GDPR / CCPA / SOC 2</span>
-            <h1>TRANSFORMA LA OPERACIÓN Y LA SEGURIDAD DE TU EMPRESA</h1>
-            <p className="lead">Automatización con IA, procesamiento masivo de archivos y ciberseguridad avanzada a nivel global. Sin instalación, 100% seguro y confidencial.</p>
+            <span className="pill"><span className="dot" aria-hidden="true" />Borrado de PDFs en 24 h · Precios cerrados USD / CLP · ES / EN</span>
+            <h1>Operación asistida por IA, <span className="gold">seguridad medible</span> y documentos que sí entran.</h1>
+            <p className="lead">
+              Comprimimos lotes de PDF sin perder legibilidad, auditamos la superficie técnica de tu empresa y desplegamos agentes que trabajan dentro de tus flujos. Sin instalar software y con alcance cerrado por escrito.
+            </p>
             <div className="hero-actions">
-              <button type="button" className="btn-gold" onClick={() => { setModal(ITEMS[4]); setErr(''); }}>Obtener Diagnóstico Express</button>
-              <a href="#catalogo" className="btn-outline">Ver Catálogo</a>
+              <a href="#catalogo" className="btn-gold">Ver catálogo y precios</a>
+              <Link href="/playground/" className="btn-outline">Medir mi PDF gratis (sin subirlo)</Link>
+              <button type="button" className="btn-ghost" onClick={() => setLookupOpen(true)}>Ya tengo una orden</button>
+            </div>
+            <ul className="hero-facts">
+              <li>Procesamiento aislado con Ghostscript <span className="mono">-dSAFER</span></li>
+              <li>Purga automática de originales y salidas a las 24 h</li>
+              <li>Confirmación automática con MercadoPago</li>
+              <li>Alcance escrito o devolución del 100% antes de iniciar</li>
+            </ul>
+          </div>
+          <div className="showcase">
+            <div className="emblem-stage">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/brand/midas-emblem.webp" alt="Emblema MIDAS Technologies" width={250} height={250} fetchPriority="high" />
+              <SystemHealth />
             </div>
           </div>
-          <div className="orb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2.5l8 3.4v7c0 4.9-3.3 8.8-8 10.1-4.7-1.3-8-5.2-8-10.1v-7z"/><path d="M9.3 12.2l2 2 3.5-3.9"/></svg></div>
         </section>
-        <section className="section">
+
+        <section id="soluciones" className="section">
+          <div className="section-head reveal">
+            <span className="eyebrow">Tres líneas de servicio</span>
+            <h2>Un mismo estándar: evidencia reproducible y cero residuos innecesarios.</h2>
+            <p>Cada entrega define qué entra, qué no entra y cómo se verifica antes de empezar.</p>
+          </div>
           <div className="grid-3">
-            <div className="card" id="docs"><div><Ico d={I_DOC} /><span className="badge">MIDAS DOCS &amp; MEDIA · TIER 1-2</span><h3>Procesamiento de Archivos Masivo</h3><p>Conversión, compresión y optimización de documentos para portales y licitaciones.</p></div><div className="card-foot"><span className="price">Desde $5 USD</span><a href="#catalogo" className="btn-outline">Ver packs</a></div></div>
-            <div className="card" id="labs"><div><Ico d={I_CHIP} /><span className="badge">MIDAS LABS · TIER 3</span><h3>Agentes y Procesos con IA</h3><p>Automatización de recepción, atención estructurada y flujos internos repetitivos.</p></div><div className="card-foot"><span className="price">Desde $350 USD</span><a href="#catalogo" className="btn-outline">Explorar</a></div></div>
-            <div className="card" id="security"><div><Ico d={I_SHIELD} /><span className="badge">MIDAS SECURITY · TIER 4-5</span><h3>Ciberseguridad y Cumplimiento</h3><p>Postura técnica, superficie expuesta y brechas frente a GDPR, CCPA y SOC 2.</p></div><div className="card-foot"><span className="price">Desde $120 USD</span><a href="#catalogo" className="btn-outline">Auditar</a></div></div>
+            <article className="card reveal" id="docs" data-spot="">
+              <div>
+                <Ico d={I_DOC} />
+                <span className="badge">MIDAS DOCS</span>
+                <h3>Procesamiento documental</h3>
+                <p>Compresión por lote para portales de licitación, tribunales, aseguradoras y envíos a clientes, con descarga inmediata.</p>
+              </div>
+              <div className="card-foot">
+                <div className="price"><strong>Desde {formatUsd(docsMin.usd * 100)}</strong><span>20 documentos · activación automática</span></div>
+                <button type="button" className="btn-outline btn-sm" onClick={() => setSelected(docsMin)}>Comprimir PDFs</button>
+              </div>
+            </article>
+            <article className="card reveal" id="security" data-spot="">
+              <div>
+                <Ico d={I_SHIELD} />
+                <span className="badge">MIDAS SECURITY</span>
+                <h3>Seguridad y cumplimiento aplicado</h3>
+                <p>Revisión de TLS, cabeceras HTTP, SPF/DKIM/DMARC, exposición pública y brechas frente a criterios GDPR/CCPA y controles SOC 2.</p>
+              </div>
+              <div className="card-foot">
+                <div className="price"><strong>Desde {formatUsd(secMin.usd * 100)}</strong><span>Entrega 24–48 h con evidencia</span></div>
+                <button type="button" className="btn-outline btn-sm" onClick={() => setSelected(PRODUCTS.p120)}>Auditar postura</button>
+              </div>
+            </article>
+            <article className="card reveal" id="labs" data-spot="">
+              <div>
+                <Ico d={I_CHIP} />
+                <span className="badge">MIDAS LABS</span>
+                <h3>Agentes y automatización</h3>
+                <p>Landing pages, flujos n8n/Make, pipelines de datos y agentes de atención en WhatsApp o Telegram con derivación a humano.</p>
+              </div>
+              <div className="card-foot">
+                <div className="price"><strong>Desde {formatUsd(labsMin.usd * 100)}</strong><span>Alcance cerrado y traspaso</span></div>
+                <button type="button" className="btn-outline btn-sm" onClick={() => { setTab('labs'); document.getElementById('catalogo')?.scrollIntoView({ behavior: 'smooth' }); }}>Explorar Labs</button>
+              </div>
+            </article>
           </div>
         </section>
+
+        <section className="section">
+          <div className="callout reveal">
+            <div>
+              <span className="eyebrow">Herramienta gratuita · 100% en tu navegador</span>
+              <h3>¿Tu PDF pasará el límite del portal? Mídelo en 5 segundos sin subirlo.</h3>
+              <p>Abre cualquier PDF localmente y obtén peso exacto, páginas, metadatos expuestos (autor/software) y semáforo frente a límites de 5, 10, 20 y 25 MB. El archivo nunca sale de tu equipo.</p>
+            </div>
+            <Link href="/playground/" className="btn-gold">Abrir diagnóstico local →</Link>
+          </div>
+        </section>
+
         <section id="catalogo" className="section">
-          <div className="section-head"><h2>Catálogo y Contratación Directa</h2><p>Checkout automatizado con activación inmediata. El cobro se procesa en la moneda de la cuenta, equivalente al tipo de cambio del día.</p></div>
-          <div className="tabs">
-            {[{id:'all',l:'Todos'},{id:'docs',l:'MIDAS Docs'},{id:'security',l:'MIDAS Security'},{id:'labs',l:'MIDAS Labs'}].map((t) => (
-              <button key={t.id} type="button" className={`tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id as 'all'|Pillar)}>{t.l}</button>
+          <div className="section-head reveal">
+            <span className="eyebrow">Catálogo · Contratación directa</span>
+            <h2>Precio cerrado, entregables claros.</h2>
+            <p>Pagos en CLP con confirmación automática vía MercadoPago, o en USD con PayPal y USDT (TRC-20). Sin suscripciones ni cargos ocultos.</p>
+          </div>
+          <div className="tabs" role="tablist" aria-label="Filtrar catálogo">
+            {([{ id: 'all', l: 'Todos' }, { id: 'docs', l: 'MIDAS Docs' }, { id: 'security', l: 'MIDAS Security' }, { id: 'labs', l: 'MIDAS Labs' }] as const).map((t) => (
+              <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>{t.l}</button>
             ))}
           </div>
           <div className="grid-2">
             {list.map((it) => (
-              <div key={it.id} className="card"><div><span className="badge">{it.badge}</span><h3>{it.name}</h3><p>{it.desc}</p></div><div className="card-foot"><span className="price">{it.price}</span><button type="button" className="btn-gold" onClick={() => { setModal(it); setErr(''); }}>{it.cta}</button></div></div>
+              <article key={it.key} className="card reveal" data-spot="">
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="badge">{it.badge}</span>
+                    {it.key === 'p690' && <span className="badge neutral">Cobra el total del proyecto</span>}
+                  </div>
+                  <h3>{it.title}</h3>
+                  <p>{it.desc}</p>
+                  <ul className="check-list">
+                    {it.deliverables.map((d) => <li key={d}>{d}</li>)}
+                  </ul>
+                </div>
+                <div className="card-foot">
+                  <div className="price">
+                    <strong>{formatUsd(it.usd * 100)}</strong>
+                    <span>{formatClp(it.clp)} con MercadoPago · Pago único</span>
+                  </div>
+                  <button type="button" className="btn-gold btn-sm" onClick={() => setSelected(it)}>
+                    {it.kind === 'pdf_pack' ? 'Comprar pack' : 'Contratar'} →
+                  </button>
+                </div>
+              </article>
             ))}
           </div>
         </section>
+
         <section id="proceso" className="section">
-          <div className="section-head"><h2>Cómo se contrata</h2><p>Sin reuniones obligatorias. Alcance cerrado, entregables escritos y pago antes de iniciar.</p></div>
-          <div style={{ display:'grid', gap:12, gridTemplateColumns:'repeat(auto-fit,minmax(220px,1fr))' }}>
-            <div className="card"><div><span className="badge">PASO 1</span><h3>Elegís y pagás</h3><p>Seleccionás el servicio, pagás con PayPal o USDT y recibís un código de pedido.</p></div></div>
-            <div className="card"><div><span className="badge">PASO 2</span><h3>Alcance por escrito</h3><p>Confirmamos por correo qué entra y qué no. Si el alcance no cierra, devolución del 100%.</p></div></div>
-            <div className="card"><div><span className="badge">PASO 3</span><h3>Entrega verificable</h3><p>Informe o sistema entregado con evidencia reproducible y 7 días de ajustes.</p></div></div>
+          <div className="section-head reveal">
+            <span className="eyebrow">Protocolo de ejecución</span>
+            <h2>De la orden a la entrega en tres pasos.</h2>
+            <p>Sin reuniones obligatorias para servicios de alcance cerrado.</p>
+          </div>
+          <div className="grid-3">
+            <article className="card reveal" data-spot="">
+              <div><span className="step-num">01</span><h3>Elegís y pagás</h3><p>Recibís un código único <span className="mono">MD-…</span>. Con MercadoPago la activación es automática; con PayPal o USDT verificamos el comprobante bajo 12 h hábiles.</p></div>
+            </article>
+            <article className="card reveal" data-spot="">
+              <div><span className="step-num">02</span><h3>Alcance por escrito</h3><p>En servicios, completás un brief breve en tu espacio de orden. Confirmamos entradas, exclusiones y fecha. Si el alcance no es viable, devolvemos el 100%.</p></div>
+            </article>
+            <article className="card reveal" data-spot="">
+              <div><span className="step-num">03</span><h3>Entrega verificable y purga</h3><p>PDFs listos para descargar al momento o informe/sistema con evidencia reproducible y 7 días de ajustes. Los documentos se borran a las 24 h.</p></div>
+            </article>
           </div>
         </section>
-        <section id="confianza" className="section">
-          <div className="section-head"><h2>Garantías</h2><p>Lo que respalda el pago.</p></div>
-          <ul style={{ lineHeight:1.9, fontSize:14, color:'#b9c4d1', paddingLeft:18 }}>
-            <li>Devolución total si el alcance no se puede cumplir.</li>
-            <li>Borrado de archivos a las 24 h, sin copias de respaldo.</li>
-            <li>Informe con hallazgos y evidencia reproducible.</li>
-            <li>Precio en USD, sin recargo por país.</li>
-          </ul>
+
+        <section id="garantias" className="section">
+          <div className="grid-2">
+            <div className="section-head reveal" style={{ marginBottom: 0 }}>
+              <span className="eyebrow">Garantías y límites claros</span>
+              <h2>Lo que respalda tu pago, sin letra ambigua.</h2>
+              <p>Publicamos también lo que no hacemos para que puedas evaluarnos con criterio técnico.</p>
+            </div>
+            <div className="card reveal" data-spot="">
+              <ul className="check-list" style={{ marginTop: 0 }}>
+                <li><b>Devolución del 100%</b> si antes de ejecutar determinamos que el alcance no se puede cumplir.</li>
+                <li><b>Borrado en 24 h</b> de PDFs originales y comprimidos en MIDAS Docs; opción de purga inmediata tras descargar.</li>
+                <li><b>Evidencia reproducible</b> en cada diagnóstico: comando, cabecera o prueba detrás de cada hallazgo.</li>
+                <li><b>7 días de ajustes</b> sobre el alcance contratado en desarrollos y automatizaciones.</li>
+                <li><b>Sin certificaciones infladas:</b> evaluamos brechas frente a controles GDPR/CCPA/SOC 2; no somos un organismo certificador.</li>
+                <li><b>Costos de terceros</b> (hosting, API de WhatsApp, tokens LLM o dominios propios del cliente) no están incluidos salvo indicación escrita.</li>
+              </ul>
+            </div>
+          </div>
         </section>
+
+        <section className="section" aria-labelledby="faq-title">
+          <div className="section-head reveal">
+            <span className="eyebrow">Preguntas frecuentes</span>
+            <h2 id="faq-title">Antes de contratar</h2>
+          </div>
+          <div className="faq reveal">
+            <details>
+              <summary>¿El Sistema Completo de $690 USD cobra el total o es una seña?</summary>
+              <p>Cobra el <b>total del proyecto en un único pago</b>: $690 USD (o $660.000 CLP por MercadoPago). No es seña ni suscripción. Incluye los entregables publicados y el alcance confirmado por escrito; no genera cargos mensuales de MIDAS.</p>
+            </details>
+            <details>
+              <summary>¿Qué pasa con mis archivos después de comprimirlos?</summary>
+              <p>Se guardan cifrados en tránsito dentro de un bucket S3 privado y se procesan en un worker sin privilegios. Un proceso automático los elimina a las 24 h (o cuando vence tu orden si fuera antes) y también puedes pulsar “Purgar ahora” tras descargar. No entrenamos modelos con tus documentos.</p>
+            </details>
+            <details>
+              <summary>¿Cómo sé que mi pago quedó registrado?</summary>
+              <p>Toda compra genera un código <span className="mono">MD-…</span>. En MercadoPago recibimos un webhook firmado que marca la orden como pagada automáticamente. En PayPal y USDT registras el ID/hash de transacción en tu espacio de orden y lo verificamos contra la pasarela o Tronscan antes de activar.</p>
+            </details>
+            <details>
+              <summary>¿En qué idiomas y países atienden?</summary>
+              <p>Operamos de forma remota en español e inglés para clientes de cualquier país. Los precios están cerrados en USD y CLP. Si necesitas un documento tributario específico de tu jurisdicción, consúltanos por soporte antes de pagar.</p>
+            </details>
+          </div>
+        </section>
+
         <section id="soporte" className="section">
-          <div className="section-head"><h2>Soporte Global</h2><p>Atención asíncrona en español e inglés, 7 días. Respuesta bajo 12 horas hábiles.</p></div>
-          <a className="btn-outline" href="mailto:hola@midas-leoara.duckdns.org">hola@midas-leoara.duckdns.org</a>
+          <div className="section-head reveal">
+            <span className="eyebrow">Soporte global</span>
+            <h2>Hablemos de tu orden o de tu proceso.</h2>
+            <p>Atención asíncrona en español e inglés. Respuesta bajo 12 horas hábiles.</p>
+          </div>
+          <div className="reveal">
+            <SupportForm supportEmail={capabilities?.supportEmail} />
+          </div>
         </section>
       </main>
-      <footer className="footer"><div className="wrap footer-inner"><div className="logos"><span>mercado pago</span><span>Cloudflare</span><span>GitHub</span><span>Docker</span><span>OpenAI</span></div><span>© {new Date().getFullYear()} MIDAS Technologies. Infraestructura y Seguridad Global.</span><div className="footer-links"><Link href="/terminos">Términos</Link><Link href="/privacidad">Privacidad</Link></div></div></footer>
-      {modal && (
-        <div className="backdrop" onClick={() => setModal(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <span className="badge">{modal.price}</span><h3 style={{ marginTop:10, fontSize:17 }}>{modal.name}</h3>
-            <p style={{ marginTop:8, fontSize:13, color:'#8b98a8' }}>Elegí el medio de pago. El pedido queda reservado 24 h con un código de referencia.</p>
-            <form onSubmit={(e) => { e.preventDefault(); pay('paypal'); }}>
-              <div className="field"><label>Código de cupón (opcional)</label><input type="text" value={coupon} onChange={(e) => setCoupon(e.target.value)} placeholder="Opcional" /></div>
-              {err && <p style={{ marginTop:12, fontSize:13, color:'#f87171' }}>{err}</p>}
-              {usdt ? (
-                <div style={{ marginTop:14, padding:12, border:'1px solid #2a3442', borderRadius:8, fontSize:13 }}>
-                  <p>Envía <b>{usdt.usd} USDT</b> por red TRC-20 a:</p>
-                  <code style={{ display:'block', wordBreak:'break-all', margin:'8px 0', color:'#F5D76E' }}>{usdt.address}</code>
-                  <p>Memo obligatorio: <b>{usdt.memo}</b></p>
-                  <p style={{ color:'#8b98a8', marginTop:6 }}>Avisá a hola@midas-leoara.duckdns.org con el memo. Entrega bajo 12 h.</p>
-                </div>
-              ) : (
-                <div style={{ marginTop:18, display:'grid', gap:8 }}>
-                  <button type="submit" className="btn-gold" disabled={buying}>{buying ? 'Conectando...' : 'Pagar ' + modal.price + ' con PayPal'}</button>
-                  <button type="button" className="btn-outline" disabled={buying} onClick={() => pay('usdt')}>Pagar con USDT (TRC-20)</button>
-                  <button type="button" className="btn-outline" disabled={buying} onClick={() => pay('mp')}>Pagar en CLP (MercadoPago)</button>
-                </div>
-              )}
-              <div style={{ marginTop:12, textAlign:'right' }}>
-                <button type="button" className="btn-outline" onClick={() => setModal(null)}>Cerrar</button>
-              </div>
-            </form>
+
+      <footer className="footer">
+        <div className="wrap footer-inner">
+          <div>
+            <strong style={{ color: 'var(--text)' }}>MIDAS Technologies</strong>
+            <div>© {new Date().getFullYear()} · Automatización, seguridad aplicada y procesamiento documental.</div>
+          </div>
+          <div className="stack" aria-label="Tecnologías utilizadas">
+            <span>PostgreSQL</span><span>Redis</span><span>Fastify</span><span>Caddy</span><span>Ghostscript</span><span>Google Gemini</span><span>Mercado Pago</span>
+          </div>
+          <div className="footer-links">
+            <Link href="/playground/">Diagnóstico PDF</Link>
+            <Link href="/terminos/">Términos</Link>
+            <Link href="/privacidad/">Privacidad</Link>
+            <a href="/ops/" rel="nofollow">Operaciones</a>
           </div>
         </div>
+      </footer>
+
+      {selected && (
+        <CheckoutModal product={selected} capabilities={capabilities} onClose={() => setSelected(null)} onOpenOrder={openOrder} />
+      )}
+      {lookupOpen && (
+        <OrderLookupModal onClose={() => setLookupOpen(false)} onOpenOrder={openOrder} />
       )}
     </>
   );
 }
 
 export default function Page() {
-  return <Suspense fallback={<div style={{ minHeight:'100vh', background:'#05070b' }} />}><App /></Suspense>;
+  return (
+    <Suspense fallback={<div style={{ minHeight: '100vh', background: '#05070b' }} />}>
+      <HomeApp />
+    </Suspense>
+  );
 }

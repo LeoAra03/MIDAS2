@@ -1,36 +1,13 @@
 set -euo pipefail
 cd /opt/app
 
-echo "=== 1) Cron único reconciliado (preserva arena-key.sh) ==="
-crontab -l 2>/dev/null | grep -vE 'midas-(disk|watch|paid|backup)|agent\.cycle|bounces\.sh|selfcheck\.py|docker (builder|image) prune' | crontab - || true
-cat > /etc/cron.d/midas-ops <<'CRON'
-SHELL=/bin/bash
-PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-23 3 * * * root /opt/app/backup.sh >> /var/log/midas-backup-cron.log 2>&1
-37 3 * * * root /opt/app/deploy/vps/security-updates.sh --security-only >> /var/log/midas-security-updates.log 2>&1
-*/5 * * * * root /opt/app/watch.sh >> /var/log/midas-watch.log 2>&1
-*/5 * * * * root /opt/app/deploy/vps/paid-watch.sh >> /var/log/midas-paid.log 2>&1
-*/30 * * * * root /opt/app/deploy/vps/disk-guard.sh
-40 * * * * root /opt/app/deploy/vps/bounces.sh >> /var/log/midas-bounces.log 2>&1
-17 4 * * * root docker exec midas-agent-1 python -u /app/selfcheck.py > /root/DIAGNOSTICO.txt 2>&1
-0 4 * * 0 root docker builder prune -af && docker image prune -f
-CRON
-chmod 644 /etc/cron.d/midas-ops
-echo "root crontab:"; crontab -l 2>/dev/null || echo "(vacío)"
-
-echo "=== 2) Normalización + backup + restore-check ==="
-docker exec midas-agent-1 python -c 'import db; db.init(); print("normalizacion:", db.normalize_states()); print("purgados:", db.purge_dead_leads(90))'
-bash /opt/app/backup.sh
-bash /opt/app/deploy/vps/restore-check.sh 2>&1 | tail -6
-
 echo "=== 3) F8 E2E real plan p05 por HTTPS público ==="
-# PDF de prueba generado con Ghostscript real dentro del worker
-docker exec midas-worker-1 sh -c 'gs -q -dNOPAUSE -dBATCH -sDEVICE=pdfwrite -sOutputFile=/tmp/f8-src.pdf -c "/Helvetica findfont 18 scalefont setfont 1 1 12 { 72 720 moveto (MIDAS F8 verificacion de compresion documental) show 72 700 moveto (Linea de prueba con texto repetido para medir salida.) show showpage } for" && ls -l /tmp/f8-src.pdf'
-docker cp midas-worker-1:/tmp/f8-src.pdf /tmp/f8-src.pdf >/dev/null
-docker exec midas-worker-1 rm -f /tmp/f8-src.pdf
+docker exec midas-worker-1 gs -q -dNOPAUSE -dBATCH -sDEVICE=pdfwrite -sOutputFile=- -c "/Helvetica findfont 18 scalefont setfont 1 1 12 { 72 720 moveto (MIDAS F8 verificacion de compresion documental) show 72 700 moveto (Linea de prueba con texto repetido para medir salida.) show showpage } for" > /tmp/f8-src.pdf
+head -c 5 /tmp/f8-src.pdf | grep -q '%PDF-'
+ls -l /tmp/f8-src.pdf
 
 python3 - <<'PY'
-import json, os, subprocess, time, urllib.parse, urllib.request, uuid
+import json, subprocess, time, urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
 BASE = 'https://midas-leoara.duckdns.org'
@@ -57,7 +34,6 @@ def post_json(path, payload, headers=None):
 
 ref = None
 try:
-    # Catálogo
     st, cat, _ = req('GET', BASE + '/v1/products')
     assert st == 200 and len(cat['products']) == 9, f'catalogo {st}'
     print('F8.1 catalogo_9_planes=OK', [(p['key'], p['usd'], p['clp']) for p in cat['products']])
@@ -65,11 +41,9 @@ try:
     print('F8.4 medios_por_plan=', {k: [m for m, on in v.items() if on] for k, v in caps.items()})
     print('F8.privacidad supportEmail_publicado=', bool(cat['payments'].get('supportEmail')))
 
-    # diagnostic-lead sin consentimiento debe rechazar
     st_d, body_d, _ = post_json('/v1/diagnostic-lead', {'email': 'probe@example.com', 'summary': {'bytes': 1000, 'pages': 1, 'levels': ['ok']}})
     print('F8.diagnostic_sin_consentimiento=', st_d, body_d.get('error'))
 
-    # Crear orden real MP (no se paga; se activa por ops para probar pipeline documental)
     st, order, _ = post_json('/v1/orders', {'plan': 'p05', 'provider': 'mp'})
     assert st == 201, f'POST /v1/orders -> {st} {order}'
     ref = order['ref']
@@ -113,13 +87,11 @@ try:
     print('F8.2 purga_DELETE=204 estado_posterior=deleted')
 finally:
     if ref:
-        # Elimina la orden sintética y sus jobs para no contaminar ingresos ni SLO reales
         subprocess.run(['docker', 'exec', 'midas-postgres-1', 'psql', '-U', 'filekit', '-d', 'filekit', '-v', 'ON_ERROR_STOP=1', '-c',
                         f'DELETE FROM "Order" WHERE "publicRef" = \'{ref}\';'], check=True, stdout=subprocess.DEVNULL)
         subprocess.run(['rm', '-f', '/tmp/f8-src.pdf'], check=False)
         print('F8.limpieza orden sintética eliminada de métricas')
 
-# MP: tipo de cuenta sin exponer nombre ni email
 r = urllib.request.Request('https://api.mercadopago.com/users/me', headers={'Authorization': f'Bearer {env["MP_ACCESS_TOKEN"]}'})
 try:
     with urllib.request.urlopen(r, timeout=10) as res:
@@ -129,7 +101,7 @@ except Exception as e:
     print('F8.3 MP users/me error:', type(e).__name__)
 PY
 
-echo "=== 4) Webhook MP vivo en borde (sin firma debe rechazar 400/401, nunca 404/502) ==="
+echo "=== 4) Webhook MP vivo en borde ==="
 curl -s -o /dev/null -w 'webhook_mp_sin_firma HTTP %{http_code}\n' -m 10 -X POST 'https://midas-leoara.duckdns.org/v1/webhooks/mp?data.id=1&type=payment' -H 'Content-Type: application/json' -d '{}'
 
 echo "=== 5) Sembrar paid-watch y generar DIAGNOSTICO.txt ==="
@@ -146,7 +118,7 @@ chmod 600 /root/BITACORA.md
   echo "MIDAS — ESTADO OPERATIVO ($(date -Is))"
   echo "Commit desplegado: $(git rev-parse HEAD)"
   echo "Backups verificados: /root/bak-1796442128 (F1), $(ls -1td /root/bak-* | head -1) (F6)"
-  echo "Dominio activo: midas-leoara.duckdns.org -> $(dig +short midas-leoara.duckdns.org @1.1.1.1 | head -1) (200 + HSTS/CSP)"
+  echo "Dominio active: midas-leoara.duckdns.org -> $(dig +short midas-leoara.duckdns.org @1.1.1.1 | head -1) (200 + HSTS/CSP)"
   echo "Dominio midas-tech.duckdns.org -> $(dig +short midas-tech.duckdns.org @1.1.1.1 | head -1) (PENDIENTE: sin token DuckDNS; Caddy NO redirige hasta migrar)"
   echo "Disco raíz usado: $(df --output=pcent / | tail -1 | tr -d ' ')"
   echo "--- docker ps ---"

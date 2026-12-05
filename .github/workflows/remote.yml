@@ -19,7 +19,8 @@ jobs:
         run: |
           set -o pipefail
           sudo apt-get update -qq || true
-          sudo apt-get install -y -qq sshpass
+          command -v sshpass >/dev/null || sudo apt-get install -y sshpass
+          command -v sshpass >/dev/null || { echo "sshpass no instalado"; exit 1; }
           printf '%s\n' "$CMD" > /tmp/rc.sh
           {
             sshpass -p "$VPS_PASS" scp -q -o StrictHostKeyChecking=accept-new /tmp/rc.sh root@138.68.17.10:/tmp/rc.sh
@@ -33,6 +34,6 @@ jobs:
           git config user.name arena
           git config user.email arena@localhost
           git checkout -B arena/out
-          git add out
+          git add -f out
           git commit -m "salida ${{ github.run_id }}" || true
           git push -f origin arena/out || true

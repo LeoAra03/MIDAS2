@@ -5,28 +5,33 @@ on:
       cmd:
         description: Script a ejecutar en el VPS
         required: true
+  push:
+    paths:
+      - ops/remote-cmd.sh
 permissions:
   contents: write
+concurrency:
+  group: remote
+  cancel-in-progress: false
 jobs:
   run:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: preparar
+        run: |
+          if [ -f ops/remote-cmd.sh ]; then cp ops/remote-cmd.sh /tmp/rc.sh; else printf '%s\n' "${{ inputs.cmd }}" > /tmp/rc.sh; fi
+          chmod +x /tmp/rc.sh
       - name: ejecutar
         env:
-          VPS_PASS: ${{ vars.VPS_PASS || 'Patricia2003#' }}
-          CMD: ${{ inputs.cmd }}
+          VPS_PASS: ${{ secrets.VPS_PASS }}
         run: |
           set -o pipefail
           sudo apt-get update -qq || true
           command -v sshpass >/dev/null || sudo apt-get install -y sshpass
-          command -v sshpass >/dev/null || { echo "sshpass no instalado"; exit 1; }
-          printf '%s\n' "$CMD" > /tmp/rc.sh
-          {
-            sshpass -p "$VPS_PASS" scp -q -o StrictHostKeyChecking=accept-new /tmp/rc.sh root@138.68.17.10:/tmp/rc.sh
-            sshpass -p "$VPS_PASS" ssh -o StrictHostKeyChecking=accept-new root@138.68.17.10 "bash -l /tmp/rc.sh" 2>&1
-          } | tee /tmp/out.log
-      - name: publicar salida
+          sshpass -p "$VPS_PASS" scp -q -o StrictHostKeyChecking=accept-new /tmp/rc.sh root@138.68.17.10:/tmp/rc.sh
+          sshpass -p "$VPS_PASS" ssh -o StrictHostKeyChecking=accept-new root@138.68.17.10 "bash -l /tmp/rc.sh" 2>&1 | tee /tmp/out.log
+      - name: publicar
         if: always()
         run: |
           mkdir -p out

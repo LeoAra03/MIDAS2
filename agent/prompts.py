@@ -81,9 +81,12 @@ def variant_for_lead(lead_id: int) -> str:
 
 
 def experiment_metrics(mature_days: int = MATURE_DAYS) -> dict[str, dict[str, Any]]:
-    """Métricas por variante sobre correos paso 1 enviados y madurados."""
-    rows = db.qd(
-        """
+    """Métricas por variante sobre correos paso 1 enviados y madurados.
+
+    Las ventas van en una consulta aparte: subconsultas correlacionadas dentro de un
+    `group by 1` hacen que PostgreSQL responda GroupingError.
+    """
+    base = """
         with first_msgs as (
           select distinct on (m.lead_id)
             m.id, m.lead_id, m.variant, m.sent_at, m.clicked_at, m.opened_at,
@@ -92,6 +95,9 @@ def experiment_metrics(mature_days: int = MATURE_DAYS) -> dict[str, dict[str, An
           where m.status = 'sent' and m.sent_at is not null and coalesce(m.step, 1) = 1
           order by m.lead_id, m.id asc
         )
+    """
+    rows = db.qd(
+        base + """
         select
           coalesce(nullif(f.variant, ''), 'A') as variant,
           count(*) as sent_total,
@@ -99,31 +105,38 @@ def experiment_metrics(mature_days: int = MATURE_DAYS) -> dict[str, dict[str, An
           count(*) filter (where f.clicked_at is not null and f.sent_at < now() - make_interval(days => %s)) as visits,
           count(*) filter (where f.opened_at is not null and f.sent_at < now() - make_interval(days => %s)) as opens,
           count(*) filter (where (f.replied_at is not null or f.lead_status in ('replied','converted'))
-                            and f.sent_at < now() - make_interval(days => %s)) as replies,
-          (select count(*) from "Order" o
-             join first_msgs f2 on f2.lead_id = o."leadId"
-            where o.status = 'PAID' and coalesce(nullif(f2.variant,''),'A') = coalesce(nullif(f.variant,''),'A')) as sales,
-          (select coalesce(sum(o."priceUsd"), 0) from "Order" o
-             join first_msgs f2 on f2.lead_id = o."leadId"
-            where o.status = 'PAID' and coalesce(nullif(f2.variant,''),'A') = coalesce(nullif(f.variant,''),'A')) as revenue_usd
+                            and f.sent_at < now() - make_interval(days => %s)) as replies
         from first_msgs f
         group by 1
         order by 1
         """,
         (mature_days, mature_days, mature_days, mature_days),
     )
+    sales_rows = db.qd(
+        base + """
+        select coalesce(nullif(f.variant, ''), 'A') as variant,
+               count(*) as sales,
+               coalesce(sum(o."priceUsd"), 0) as revenue_usd
+        from first_msgs f join "Order" o on o."leadId" = f.lead_id
+        where o.status = 'PAID'
+        group by 1
+        """,
+    )
+    sales = {str(r["variant"]): r for r in sales_rows}
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
+        key = str(r["variant"])
         n = int(r["sent_mature"] or 0)
         visits, replies = int(r["visits"] or 0), int(r["replies"] or 0)
-        out[str(r["variant"])] = {
+        sold = sales.get(key) or {}
+        out[key] = {
             "sent_total": int(r["sent_total"] or 0),
             "sent_mature": n,
             "visits": visits,
             "opens": int(r["opens"] or 0),
             "replies": replies,
-            "sales": int(r["sales"] or 0),
-            "revenue_usd": int(r["revenue_usd"] or 0),
+            "sales": int(sold.get("sales") or 0),
+            "revenue_usd": int(sold.get("revenue_usd") or 0),
             "visit_rate": round(visits / n, 4) if n else 0.0,
             "reply_rate": round(replies / n, 4) if n else 0.0,
         }

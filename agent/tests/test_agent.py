@@ -385,6 +385,23 @@ class PromptsAndSelfcheckTests(unittest.TestCase):
         self.assertEqual(r2["promoted"], "B")
         self.assertEqual(written["ab_winner"], "B")
 
+    def test_experiment_metrics_no_usa_subconsultas_correlacionadas(self) -> None:
+        calls: list[str] = []
+
+        def fake_qd(sql: str, *a: object) -> list[dict]:
+            calls.append(sql)
+            if "priceUsd" in sql:
+                return [{"variant": "B", "sales": 2, "revenue_usd": 700}]
+            return [{"variant": "B", "sent_total": 10, "sent_mature": 8, "visits": 2, "opens": 3, "replies": 1}]
+
+        with mock.patch.object(prompts.db, "qd", side_effect=fake_qd):
+            out = prompts.experiment_metrics(5)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("(select count(*)", calls[0])
+        self.assertEqual(out["B"]["sales"], 2)
+        self.assertEqual(out["B"]["revenue_usd"], 700)
+        self.assertEqual(out["B"]["visit_rate"], 0.25)
+
     def test_selfcheck_always_emits_valid_json(self) -> None:
         with (
             mock.patch.object(selfcheck.db, "init"),

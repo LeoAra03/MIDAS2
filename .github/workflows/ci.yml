@@ -68,6 +68,8 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run build
+      - name: Superponer landing de producción (site-src)
+        run: cp site-src/index.html out/index.html
       - uses: actions/upload-artifact@v4
         with:
           name: midas-site

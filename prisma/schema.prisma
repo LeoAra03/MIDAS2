@@ -19,6 +19,7 @@ enum JobStatus {
 model Job {
   id           String    @id @default(uuid()) @db.Uuid
   operation    String    @default("compress-pdf")
+  orderId      String?   @map("order_id") @db.Uuid
   tokenHash    String    @map("token_hash") @db.Char(64)
   inputKey     String    @unique @map("input_key")
   outputKey    String?   @unique @map("output_key")
@@ -32,6 +33,7 @@ model Job {
   updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@index([expiresAt, status])
+  @@index([orderId])
   @@map("jobs")
 }
 
@@ -45,6 +47,8 @@ model Order {
   status         String    @default("PENDING")
   provider       String?
   customerEmail  String?
+  authEmail      String?
+  passwordHash   String?
   payerRef       String?
   brief          String?
   coupon         String?
@@ -62,6 +66,7 @@ model Order {
 
   @@index([status, createdAt])
   @@index([customerEmail])
+  @@index([authEmail])
 }
 
 /// Contactos entrantes (p. ej. diagnóstico PDF en /playground).

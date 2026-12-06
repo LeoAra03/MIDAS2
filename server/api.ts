@@ -10,6 +10,7 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { bucketName, deleteObject, ensureBucket, s3, storePdf } from './storage';
 import { registerPayments, siteBase } from './payments';
 import { registerOutreach } from './outreach';
+import { registerAuthMe } from './authme';
 import { buildHealth } from './health';
 import { PRODUCTS } from './catalog';
 import { hashJobToken, newJobToken, safePdfName, signDownload, tokenMatches, validDownloadSignature } from './auth';
@@ -166,7 +167,7 @@ app.post('/v1/jobs', {
   await storePdf(inputKey, bytes);
   try {
     const job = await prisma.job.create({
-      data: { id, tokenHash: hashJobToken(token), inputKey, outputName, inputBytes: bytes.length, expiresAt },
+      data: { id, orderId: paid.id, tokenHash: hashJobToken(token), inputKey, outputName, inputBytes: bytes.length, expiresAt },
     });
     await queue.add('compress-pdf', { jobId: id }, {
       jobId: id,
@@ -265,6 +266,7 @@ async function expireJobs(): Promise<void> {
 }
 
 registerPayments(app, prisma);
+registerAuthMe(app, prisma);
 registerOutreach(app, prisma);
 await ensureBucket();
 await app.listen({ port: Number(process.env.PORT ?? 4000), host: '0.0.0.0' });

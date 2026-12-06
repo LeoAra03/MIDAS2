@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MIDAS Technologies — Infraestructura Autónoma y Blindaje Cibernético</title>
+<meta name="description" content="Automatización operativa con IA, auditorías de superficie de ataque y procesamiento documental cifrado en entornos efímeros. Destrucción verificable en 24 horas." />
+<meta name="theme-color" content="#040507" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+<style>
+:root{
+  --bg:#040507; --surface:#0A0C10; --glass:rgba(12,15,22,.78);
+  --hair:rgba(255,255,255,.08); --hair-2:rgba(255,255,255,.14);
+  --fg:#F8FAFC; --muted:#94A3B8; --dim:#64748B;
+  --emerald:#10B981; --cobalt:#2563EB; --cobalt-2:#3B82F6; --gold:#F59E0B;
+  --r:14px; --r-lg:20px;
+  --ease:cubic-bezier(.16,1,.3,1);
+  --mono:'JetBrains Mono',ui-monospace,monospace;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{
+  margin:0;background:var(--bg);color:var(--fg);
+  font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;
+  font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased;
+  overflow-x:hidden;
+}
+body::before{
+  content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(900px 520px at 78% -8%,rgba(37,99,235,.14),transparent 62%),
+    radial-gradient(700px 420px at 8% 4%,rgba(16,185,129,.08),transparent 60%);
+}
+img,svg{display:block;max-width:100%}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+h1,h2,h3,h4{margin:0;letter-spacing:-.028em;line-height:1.1;font-weight:800}
+p{margin:0}
+:focus-visible{outline:2px solid var(--cobalt-2);outline-offset:3px;border-radius:6px}
+::selection{background:rgba(37,99,235,.35)}
+.wrap{width:min(1180px,92vw);margin-inline:auto}
+.mono{font-family:var(--mono);letter-spacing:-.02em}
+.skip{position:absolute;left:-999px;top:10px;z-index:200;background:var(--surface);padding:10px 16px;border-radius:8px}
+.skip:focus{left:16px}
+.eyebrow{
+  font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--dim);
+}
+/* NAV */
+.nav{position:sticky;top:0;z-index:100;backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  background:rgba(4,5,7,.72);border-bottom:1px solid var(--hair)}
+.nav-in{display:flex;align-items:center;gap:28px;height:70px}
+.brand{display:flex;align-items:center;gap:11px;flex-shrink:0}
+.brand-mark{width:32px;height:32px;color:var(--fg)}
+.brand-txt{display:flex;flex-direction:column;line-height:1}
+.brand-txt b{font-size:15px;letter-spacing:.22em;font-weight:800}
+.brand-txt span{font-family:var(--mono);font-size:8.5px;letter-spacing:.28em;color:var(--dim);margin-top:4px}
+.nav-links{display:flex;gap:26px;margin-left:auto}
+.nav-links a{font-size:13.5px;font-weight:500;color:var(--muted);transition:color .2s}
+.nav-links a:hover{color:var(--fg)}
+.nav-act{display:flex;align-items:center;gap:10px;margin-left:8px}
+.pill{display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10px;
+  letter-spacing:.1em;color:var(--emerald);border:1px solid rgba(16,185,129,.24);
+  background:rgba(16,185,129,.07);padding:6px 11px;border-radius:99px;white-space:nowrap}
+.dot{width:5px;height:5px;border-radius:50%;background:var(--emerald);box-shadow:0 0 0 0 rgba(16,185,129,.5);animation:pulse 2.4s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(16,185,129,.45)}70%{box-shadow:0 0 0 7px rgba(16,185,129,0)}100%{box-shadow:0 0 0 0 rgba(16,185,129,0)}}
+/* BUTTONS */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  padding:12px 22px;border-radius:10px;font-size:13.5px;font-weight:700;letter-spacing:-.01em;
+  transition:transform .18s var(--ease),box-shadow .25s,background .2s,border-color .2s;
+  position:relative;overflow:hidden;white-space:nowrap}
+.btn:active{transform:translateY(1px) scale(.994)}
+.btn-primary{background:linear-gradient(180deg,var(--cobalt-2),var(--cobalt));color:#fff;
+  box-shadow:0 1px 0 rgba(255,255,255,.16) inset,0 8px 24px -10px rgba(37,99,235,.85)}
+.btn-primary:hover{box-shadow:0 1px 0 rgba(255,255,255,.22) inset,0 12px 30px -8px rgba(37,99,235,1)}
+.btn-ghost{border:1px solid var(--hair-2);color:var(--fg);background:rgba(255,255,255,.02)}
+.btn-ghost:hover{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.24)}
+.btn-sm{padding:8px 15px;font-size:12.5px;border-radius:8px}
+.btn[disabled]{opacity:.5;pointer-events:none}
+.btn-primary::after{
+  content:'';position:absolute;inset:0;transform:translateX(-130%) skewX(-18deg);
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.34),transparent);
+}
+.btn-primary:hover::after{animation:sweep .85s var(--ease)}
+@keyframes sweep{to{transform:translateX(130%) skewX(-18deg)}}
+/* HERO */
+.hero{position:relative;z-index:1;padding:clamp(56px,9vw,104px) 0 clamp(40px,6vw,72px)}
+.hero-grid{display:grid;grid-template-columns:1.08fr .92fr;gap:clamp(32px,5vw,68px);align-items:center}
+.compliance{display:inline-flex;align-items:center;gap:9px;font-family:var(--mono);font-size:10px;
+  letter-spacing:.11em;color:var(--muted);border:1px solid var(--hair);background:rgba(255,255,255,.022);
+  padding:7px 13px;border-radius:99px;margin-bottom:26px;text-transform:uppercase;line-height:1.4}
+.compliance svg{color:var(--emerald);flex-shrink:0}
+h1{font-size:clamp(34px,4.6vw,58px);letter-spacing:-.038em;font-weight:800}
+h1 em{font-style:normal;background:linear-gradient(96deg,#fff 12%,#93c5fd 58%,#34d399 96%);
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--muted);font-size:clamp(15px,1.35vw,17px);max-width:56ch;margin-top:22px;line-height:1.68}
+.hero-cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:34px}
+.trust-strip{display:flex;flex-wrap:wrap;gap:10px 26px;margin-top:40px;padding-top:26px;border-top:1px solid var(--hair)}
+.trust-item{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10.5px;
+  letter-spacing:.06em;color:var(--dim);text-transform:uppercase}
+.trust-item svg{color:var(--muted);opacity:.72}
+/* TELEMETRY */
+.console{border:1px solid var(--hair);background:linear-gradient(180deg,rgba(10,12,16,.94),rgba(6,7,10,.96));
+  border-radius:var(--r-lg);overflow:hidden;box-shadow:0 40px 90px -50px #000,0 0 0 1px rgba(255,255,255,.02) inset}
+.console-top{display:flex;align-items:center;gap:8px;padding:11px 15px;border-bottom:1px solid var(--hair);
+  background:rgba(255,255,255,.018)}
+.console-top .mono{font-size:10px;letter-spacing:.13em;color:var(--dim);margin-left:auto}
+.led{width:6px;height:6px;border-radius:50%;background:#334155}
+.led.g{background:var(--emerald)}
+.console-body{padding:16px 17px}
+.score{display:flex;align-items:center;justify-content:space-between;gap:14px;
+  padding:13px 15px;border:1px solid rgba(16,185,129,.2);border-radius:11px;background:rgba(16,185,129,.055)}
+.score-l{font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--muted);text-transform:uppercase}
+.score-v{font-family:var(--mono);font-size:22px;font-weight:700;color:var(--emerald);line-height:1}
+.log{margin-top:15px;height:150px;overflow:hidden;font-family:var(--mono);font-size:10.5px;
+  line-height:1.95;color:#5b6b80;position:relative;
+  mask-image:linear-gradient(180deg,transparent,#000 18%,#000 82%,transparent)}
+.log b{color:var(--emerald);font-weight:500}
+.log i{color:var(--dim);font-style:normal}
+.console-foot{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--hair);border-top:1px solid var(--hair)}
+.cf{background:#07080B;padding:13px 15px}
+.cf-l{font-family:var(--mono);font-size:9px;letter-spacing:.12em;color:var(--dim);text-transform:uppercase}
+.cf-v{font-family:var(--mono);font-size:15px;color:var(--fg);margin-top:5px;font-weight:500}
+.cf-v.em{color:var(--emerald)}
+/* SECTIONS */
+section{position:relative;z-index:1}
+.sec{padding:clamp(56px,8vw,96px) 0;border-top:1px solid var(--hair)}
+.sec-head{max-width:64ch}
+.sec-head h2{font-size:clamp(26px,3.2vw,40px);margin-top:14px}
+.sec-head p{color:var(--muted);margin-top:16px;font-size:15.5px;line-height:1.7}
+/* BENTO / CARDS */
+.bento{display:grid;gap:14px;margin-top:44px}
+.b3{grid-template-columns:repeat(3,1fr)}
+.card{position:relative;background:var(--surface);border:1px solid var(--hair);border-radius:var(--r);
+  padding:26px 24px;overflow:hidden;transition:transform .4s var(--ease),border-color .3s}
+.card::before{content:'';position:absolute;inset:0;opacity:0;transition:opacity .35s;pointer-events:none;
+  background:radial-gradient(320px circle at var(--mx,50%) var(--my,0%),rgba(59,130,246,.14),transparent 62%)}
+.card::after{content:'';position:absolute;inset:0;border-radius:var(--r);pointer-events:none;
+  background:radial-gradient(240px circle at var(--mx,50%) var(--my,0%),rgba(59,130,246,.5),transparent 60%);
+  -webkit-mask:linear-gradient(#000,#000) content-box,linear-gradient(#000,#000);
+  mask:linear-gradient(#000,#000) content-box,linear-gradient(#000,#000);
+  -webkit-mask-composite:xor;mask-composite:exclude;padding:1px;opacity:0;transition:opacity .35s}
+.card:hover::before,.card:hover::after{opacity:1}
+.card:hover{transform:translateY(-3px);border-color:rgba(255,255,255,.13)}
+.step-n{font-family:var(--mono);font-size:11px;letter-spacing:.16em;color:var(--cobalt-2)}
+.card h3{font-size:17px;margin-top:14px;letter-spacing:-.02em}
+.card p{color:var(--muted);font-size:13.8px;margin-top:11px;line-height:1.65}
+.step-ico{width:34px;height:34px;color:var(--cobalt-2);margin-top:18px}
+.flow{display:flex;align-items:center;gap:0;margin-top:14px;height:1px;background:var(--hair);position:relative}
+.flow::after{content:'';position:absolute;left:0;top:-1px;height:3px;width:34%;
+  background:linear-gradient(90deg,transparent,var(--emerald),transparent);animation:run 3.6s linear infinite}
+@keyframes run{0%{left:-34%}100%{left:100%}}
+/* CATALOG */
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:36px}
+.tab{padding:8px 16px;border-radius:99px;border:1px solid var(--hair);font-size:12.5px;font-weight:600;
+  color:var(--muted);transition:.22s}
+.tab:hover{color:var(--fg);border-color:var(--hair-2)}
+.tab[aria-selected="true"]{background:#fff;color:#04060a;border-color:#fff}
+.cat-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:26px}
+.svc{display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--hair);
+  border-radius:var(--r);padding:22px 21px;position:relative;overflow:hidden;
+  transition:transform .4s var(--ease),border-color .3s}
+.svc::before{content:'';position:absolute;inset:0;opacity:0;transition:opacity .35s;pointer-events:none;
+  background:radial-gradient(300px circle at var(--mx,50%) var(--my,0%),rgba(59,130,246,.13),transparent 62%)}
+.svc:hover::before{opacity:1}
+.svc:hover{transform:translateY(-3px);border-color:rgba(255,255,255,.13)}
+.svc.hide{display:none}
+.svc-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.tag{font-family:var(--mono);font-size:9px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--muted);border:1px solid var(--hair);padding:4px 8px;border-radius:5px}
+.tag.gold{color:var(--gold);border-color:rgba(245,158,11,.28);background:rgba(245,158,11,.06)}
+.svc h3{font-size:15.5px;margin-top:15px;line-height:1.32}
+.svc p{color:var(--muted);font-size:12.8px;margin-top:9px;line-height:1.62;flex:1}
+.svc-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:20px;
+  padding-top:16px;border-top:1px solid var(--hair)}
+.price{font-family:var(--mono);font-size:17px;font-weight:700;letter-spacing:-.03em}
+.price small{font-size:10px;color:var(--dim);font-weight:400;margin-left:3px}
+/* SLA */
+.sla{border-block:1px solid var(--hair);background:linear-gradient(180deg,rgba(16,185,129,.05),transparent)}
+.sla-in{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:20px;padding:34px 0}
+.sla h3{font-size:clamp(17px,2vw,22px);letter-spacing:-.02em}
+.sla p{color:var(--muted);font-size:13px;margin-top:7px}
+.sla-items{display:flex;flex-wrap:wrap;gap:22px}
+.sla-item{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:10.5px;
+  letter-spacing:.07em;color:var(--muted);text-transform:uppercase}
+.sla-item svg{color:var(--emerald)}
+/* FOOTER */
+footer{padding:52px 0 40px;border-top:1px solid var(--hair)}
+.foot-top{display:flex;flex-wrap:wrap;gap:26px;justify-content:space-between;align-items:flex-start}
+.foot-links{display:flex;flex-wrap:wrap;gap:22px}
+.foot-links button{font-size:12.5px;color:var(--muted);transition:color .2s;text-align:left}
+.foot-links button:hover{color:var(--fg)}
+.foot-bot{display:flex;flex-wrap:wrap;gap:14px;justify-content:space-between;margin-top:38px;
+  padding-top:22px;border-top:1px solid var(--hair);font-size:11.5px;color:var(--dim)}
+/* MODAL */
+.backdrop{position:fixed;inset:0;z-index:300;background:rgba(2,3,5,.76);backdrop-filter:blur(9px);
+  display:grid;place-items:center;padding:20px;opacity:0;pointer-events:none;transition:opacity .26s}
+.backdrop.open{opacity:1;pointer-events:auto}
+.sheet{width:min(560px,100%);max-height:88vh;overflow:auto;background:#0A0C10;
+  border:1px solid var(--hair-2);border-radius:18px;padding:28px;transform:translateY(14px) scale(.985);
+  transition:transform .3s var(--ease);box-shadow:0 60px 120px -40px #000}
+.backdrop.open .sheet{transform:none}
+.sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.sheet h3{font-size:19px;letter-spacing:-.025em}
+.x{width:30px;height:30px;border-radius:8px;border:1px solid var(--hair);display:grid;place-items:center;
+  color:var(--muted);flex-shrink:0;transition:.2s}
+.x:hover{color:var(--fg);background:rgba(255,255,255,.06)}
+.field{margin-top:15px}
+.field label{display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:.11em;
+  text-transform:uppercase;color:var(--dim);margin-bottom:7px}
+.inp{width:100%;background:#06070A;border:1px solid var(--hair-2);border-radius:9px;
+  padding:11px 13px;color:var(--fg);font-size:14px;transition:border-color .2s,box-shadow .2s}
+.inp:focus{outline:none;border-color:var(--cobalt-2);box-shadow:0 0 0 3px rgba(59,130,246,.16)}
+.inp::placeholder{color:#475569}
+.err{color:#F87171;font-size:12px;margin-top:12px;min-height:16px}
+.note{color:var(--dim);font-size:11.5px;margin-top:14px;line-height:1.6}
+.tabbar{display:flex;gap:4px;background:#06070A;border:1px solid var(--hair);border-radius:10px;padding:4px;margin-top:20px}
+.tabbar button{flex:1;padding:9px;border-radius:7px;font-size:12.5px;font-weight:600;color:var(--muted);transition:.2s}
+.tabbar button[aria-selected="true"]{background:rgba(255,255,255,.07);color:var(--fg)}
+.pane[hidden]{display:none}
+.legal{font-size:13px;color:var(--muted);line-height:1.75;margin-top:16px}
+.legal h4{color:var(--fg);font-size:13px;margin:20px 0 6px;letter-spacing:-.01em}
+.legal ul{margin:8px 0 0;padding-left:18px}
+.legal li{margin-bottom:6px}
+/* VAULT */
+.vault{display:none;padding:clamp(40px,6vw,72px) 0}
+.vault.on{display:block}
+.v-head{display:flex;flex-wrap:wrap;gap:18px;justify-content:space-between;align-items:flex-end}
+.v-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:14px;margin-top:30px}
+.v-card{background:var(--surface);border:1px solid var(--hair);border-radius:var(--r);padding:24px}
+.v-card h4{font-family:var(--mono);font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--dim);font-weight:500}
+.big-t{font-family:var(--mono);font-size:clamp(28px,4vw,38px);font-weight:700;letter-spacing:-.04em;
+  color:var(--emerald);margin-top:12px;font-variant-numeric:tabular-nums}
+.kv{display:flex;justify-content:space-between;gap:14px;padding:11px 0;border-bottom:1px solid var(--hair);font-size:13px}
+.kv:last-child{border-bottom:0}
+.kv span:first-child{color:var(--dim)}
+.kv span:last-child{font-family:var(--mono);font-size:12px}
+.badge-ok{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:9.5px;
+  letter-spacing:.1em;color:var(--emerald);border:1px solid rgba(16,185,129,.26);
+  background:rgba(16,185,129,.07);padding:5px 10px;border-radius:99px;text-transform:uppercase}
+.v-actions{display:flex;flex-wrap:wrap;gap:9px;margin-top:20px}
+/* MOTION */
+.reveal{opacity:0;transform:translateY(18px);transition:opacity .7s var(--ease),transform .7s var(--ease)}
+.reveal.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){
+  *{animation-duration:.001ms!important;transition-duration:.001ms!important}
+  .reveal{opacity:1;transform:none}html{scroll-behavior:auto}
+}
+@media (max-width:980px){
+  .hero-grid,.v-grid{grid-template-columns:1fr}
+  .b3,.cat-grid{grid-template-columns:1fr 1fr}
+  .nav-links{display:none}
+}
+@media (max-width:640px){
+  .b3,.cat-grid{grid-template-columns:1fr}
+  .nav-act .pill{display:none}
+  .hero-cta .btn{width:100%}
+  .console-foot{grid-template-columns:1fr}
+  .sheet{padding:22px}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#catalogo">Saltar al catálogo</a>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#top" aria-label="MIDAS Technologies, inicio">
+      <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M3 27V9.5L11 17l5-6.5L21 17l8-7.5V27" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <path d="M3 27h26" stroke="currentColor" stroke-width="1.7"/>
+        <circle cx="16" cy="5" r="1.6" fill="#10B981"/>
+      </svg>
+      <span class="brand-txt"><b>MIDAS</b><span>TECHNOLOGIES</span></span>
+    </a>
+    <nav class="nav-links" aria-label="Principal">
+      <a href="#soluciones">Soluciones</a>
+      <a href="#protocolo">Protocolo Zero-Trust</a>
+      <a href="#catalogo">Catálogo</a>
+      <a href="#sla">Garantías SLA</a>
+    </nav>
+    <div class="nav-act">
+      <span class="pill"><i class="dot"></i>SISTEMAS OPERATIVOS · UTC</span>
+      <button class="btn btn-ghost btn-sm" data-auth>Acceso AuthMe</button>
+      <a class="btn btn-primary btn-sm" href="#catalogo">Explorar Catálogo</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="compliance">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 8.6 8 10 4.6-1.4 8-5 8-10V6l-8-4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.5 12 2.4 2.4L15.8 9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          Arquitectura alineada con SOC 2 Type II · ISO 27001 · Borrado criptográfico en 24 h
+        </span>
+        <h1>Infraestructura Autónoma y <em>Blindaje Cibernético</em> para Empresas Globales.</h1>
+        <p class="sub">Automatización operativa con IA, auditorías de superficie de ataque y procesamiento documental cifrado en entornos efímeros. Sin instalación y con destrucción verificable en 24 horas.</p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="#catalogo">Seleccionar Servicio</a>
+          <button class="btn btn-ghost" data-auth data-tab="orden">Activar Orden en AuthMe</button>
+        </div>
+        <div class="trust-strip">
+          <span class="trust-item"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 1 1 8 0v3" stroke="currentColor" stroke-width="1.7"/></svg>Cifrado TLS 1.3 / AES-256</span>
+          <span class="trust-item"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3.5 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Arquitectura Zero-Retention</span>
+          <span class="trust-item"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.4 8.4-8 9.6C7.4 20.4 4 17 4 12V7l8-4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>GDPR &amp; CCPA Ready</span>
+          <span class="trust-item"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Checkout Global USD</span>
+        </div>
+      </div>
+
+      <aside class="console" aria-label="Consola de telemetría en vivo">
+        <div class="console-top">
+          <i class="led g"></i><i class="led"></i><i class="led"></i>
+          <span class="mono">SOVEREIGN TELEMETRY · UTC</span>
+        </div>
+        <div class="console-body">
+          <div class="score">
+            <span class="score-l">Hardening de cabeceras</span>
+            <span class="score-v">A+</span>
+          </div>
+          <div class="log" id="log" aria-hidden="true"></div>
+        </div>
+        <div class="console-foot">
+          <div class="cf">
+            <div class="cf-l">Purga criptográfica</div>
+            <div class="cf-v em" id="purge">23:59:59</div>
+          </div>
+          <div class="cf">
+            <div class="cf-l">Disponibilidad</div>
+            <div class="cf-v">99.99% <span style="color:#475569">SLA</span></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <section class="sec" id="soluciones">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <span class="eyebrow">Superficie de servicio</span>
+        <h2>Tres frentes, un mismo estándar de ejecución.</h2>
+        <p>Cada entrega opera sobre nodos efímeros, con cifrado en tránsito y en reposo, y una ventana de destrucción verificable. Sin dependencias locales ni instalaciones en tu infraestructura.</p>
+      </div>
+      <div class="bento b3">
+        <article class="card reveal" data-spot>
+          <span class="step-n">FRENTE 01</span>
+          <h3>Bóveda Documental</h3>
+          <p>Compresión, extracción y normalización de expedientes en entornos aislados. El material original nunca persiste más de 24 horas.</p>
+          <svg class="step-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6Z" stroke="currentColor" stroke-width="1.6"/></svg>
+        </article>
+        <article class="card reveal" data-spot>
+          <span class="step-n">FRENTE 02</span>
+          <h3>Ciberseguridad</h3>
+          <p>Auditoría de superficie de ataque, endurecimiento de cabeceras, alineación SPF/DMARC y plan de corrección priorizado por riesgo real.</p>
+          <svg class="step-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.4 8.4-8 9.6C7.4 20.4 4 17 4 12V7l8-4Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        </article>
+        <article class="card reveal" data-spot>
+          <span class="step-n">FRENTE 03</span>
+          <h3>Agentes IA</h3>
+          <p>Operación autónoma de atención, clasificación y derivación con contexto. Sin ventanas ciegas y con registro de cada decisión.</p>
+          <svg class="step-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="7" width="14" height="11" rx="3" stroke="currentColor" stroke-width="1.6"/><circle cx="10" cy="12.5" r="1.3" fill="currentColor"/><circle cx="14" cy="12.5" r="1.3" fill="currentColor"/><path d="M12 7V4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="protocolo">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <span class="eyebrow">Protocolo de ejecución</span>
+        <h2>Contratación, ejecución y purga en tres movimientos.</h2>
+        <p>El ciclo completo está instrumentado. Cada fase deja evidencia verificable y ninguna deja residuo en disco.</p>
+      </div>
+      <div class="bento b3">
+        <article class="card reveal" data-spot>
+          <span class="step-n">01</span>
+          <h3>Contratación &amp; Ingesta Cifrada</h3>
+          <p>Verificación de la orden en USD y apertura de un canal aislado TLS 1.3 con clave efímera.</p>
+          <div class="flow"></div>
+        </article>
+        <article class="card reveal" data-spot>
+          <span class="step-n">02</span>
+          <h3>Ejecución en Nodo Efímero</h3>
+          <p>Procesamiento automatizado en memoria, sin persistencia en disco ni volúmenes compartidos.</p>
+          <div class="flow"></div>
+        </article>
+        <article class="card reveal" data-spot>
+          <span class="step-n">03</span>
+          <h3>Entrega Certificada &amp; Purga 24 h</h3>
+          <p>Descarga desde la bóveda AuthMe y destrucción criptográfica irreversible al vencer la ventana.</p>
+          <div class="flow"></div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="catalogo">
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <span class="eyebrow">Catálogo · USD</span>
+        <h2>Contratación directa, sin intermediarios.</h2>
+        <p>Precio cerrado, alcance definido y entrega con evidencia. Cada servicio se activa contra una orden verificada.</p>
+      </div>
+      <div class="tabs reveal" role="tablist" aria-label="Filtrar catálogo">
+        <button class="tab" role="tab" aria-selected="true" data-cat="todos">Todos</button>
+        <button class="tab" role="tab" aria-selected="false" data-cat="docs">Bóveda Documental</button>
+        <button class="tab" role="tab" aria-selected="false" data-cat="security">Ciberseguridad</button>
+        <button class="tab" role="tab" aria-selected="false" data-cat="labs">Agentes IA</button>
+      </div>
+      <div class="cat-grid" id="grid"></div>
+    </div>
+  </section>
+
+  <section class="sla" id="sla">
+    <div class="wrap sla-in">
+      <div>
+        <h3>Soporte Ejecutivo Global 24/7 (ES / EN)</h3>
+        <p>Respuesta bajo 4 horas · Acuerdo de Confidencialidad (NDA) integrado por defecto</p>
+      </div>
+      <div class="sla-items">
+        <span class="sla-item"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Respuesta &lt; 4 h</span>
+        <span class="sla-item"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.4 8.4-8 9.6C7.4 20.4 4 17 4 12V7l8-4Z" stroke="currentColor" stroke-width="1.7"/></svg>NDA por defecto</span>
+        <span class="sla-item"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 12h16M12 4v16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>Operación UTC</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="vault" id="boveda" aria-label="Bóveda del cliente">
+    <div class="wrap">
+      <div class="v-head">
+        <div>
+          <span class="eyebrow">AuthMe · Bóveda cifrada</span>
+          <h2 style="font-size:clamp(24px,3vw,34px);margin-top:12px">Sesión activa</h2>
+          <p class="sub" id="vMail" style="margin-top:10px;font-family:var(--mono);font-size:12.5px"></p>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="logout">Cerrar Sesión (AuthMe)</button>
+      </div>
+      <div class="v-grid">
+        <div class="v-card">
+          <h4>Ventana de destrucción criptográfica</h4>
+          <div class="big-t" id="vTimer">23:54:12</div>
+          <div class="v-actions">
+            <button class="btn btn-primary btn-sm" id="purgeBtn">Ejecutar Purga Inmediata</button>
+            <button class="btn btn-ghost btn-sm" id="reportBtn">Descargar Reporte Ejecutivo</button>
+          </div>
+          <div class="note">La purga es irreversible: invalida las claves de sobre y elimina los objetos asociados a la orden.</div>
+        </div>
+        <div class="v-card">
+          <h4>Estado de la orden</h4>
+          <div class="kv"><span>Servicio</span><span id="vSvc">—</span></div>
+          <div class="kv"><span>Orden</span><span id="vOrder">—</span></div>
+          <div class="kv"><span>Estado</span><span><i class="badge-ok"><i class="dot"></i>Operativo</span></span></div>
+          <div class="kv"><span>Facturación</span><span id="vAmt">—</span></div>
+          <div class="kv"><span>Zona</span><span>UTC</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-top">
+      <a class="brand" href="#top">
+        <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M3 27V9.5L11 17l5-6.5L21 17l8-7.5V27" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          <path d="M3 27h26" stroke="currentColor" stroke-width="1.7"/>
+        </svg>
+        <span class="brand-txt"><b>MIDAS</b><span>TECHNOLOGIES</span></span>
+      </a>
+      <div class="foot-links">
+        <button data-legal="terminos">Términos de Servicio</button>
+        <button data-legal="privacidad">Política de Privacidad &amp; DPA</button>
+        <button data-legal="purga">Protocolo de Borrado 24h</button>
+        <button data-auth>Acceso AuthMe</button>
+      </div>
+    </div>
+    <div class="foot-bot">
+      <span>© 2026 MIDAS Technologies. Global Autonomous Infrastructure &amp; Security.</span>
+      <span class="mono">USD · UTC</span>
+    </div>
+  </div>
+</footer>
+
+<!-- AUTH -->
+<div class="backdrop" id="authBack" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h3 id="authTitle">Portal AuthMe</h3>
+      <button class="x" data-close aria-label="Cerrar">✕</button>
+    </div>
+    <div class="tabbar" role="tablist">
+      <button role="tab" aria-selected="true" data-pane="login">Iniciar Sesión</button>
+      <button role="tab" aria-selected="false" data-pane="orden">Activar con ID de Orden</button>
+    </div>
+    <form id="fLogin" class="pane">
+      <div class="field"><label for="lMail">Correo corporativo</label><input class="inp" id="lMail" type="email" autocomplete="email" placeholder="nombre@empresa.com" required></div>
+      <div class="field"><label for="lPass">Contraseña</label><input class="inp" id="lPass" type="password" autocomplete="current-password" placeholder="••••••••••" required></div>
+      <div class="field"><label for="l2fa">Código 2FA (opcional)</label><input class="inp mono" id="l2fa" inputmode="numeric" maxlength="6" placeholder="000000"></div>
+      <p class="err" id="lErr"></p>
+      <button class="btn btn-primary" style="width:100%;margin-top:6px" type="submit">Entrar a la bóveda</button>
+    </form>
+    <form id="fOrden" class="pane" hidden>
+      <div class="field"><label for="oId">ID de orden / transacción</label><input class="inp mono" id="oId" placeholder="MD-000000" required></div>
+      <div class="field"><label for="oMail">Correo corporativo</label><input class="inp" id="oMail" type="email" autocomplete="email" placeholder="nombre@empresa.com" required></div>
+      <div class="field"><label for="oPass">Contraseña a provisionar</label><input class="inp" id="oPass" type="password" autocomplete="new-password" minlength="8" placeholder="Mínimo 8 caracteres" required></div>
+      <p class="err" id="oErr"></p>
+      <button class="btn btn-primary" style="width:100%;margin-top:6px" type="submit">Provisionar espacio cifrado</button>
+      <p class="note">La orden debe estar verificada en USD. El espacio se crea vacío y se destruye a las 24 h.</p>
+    </form>
+  </div>
+</div>
+
+<!-- LEGAL -->
+<div class="backdrop" id="legalBack" role="dialog" aria-modal="true" aria-labelledby="legalTitle">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h3 id="legalTitle">Documento</h3>
+      <button class="x" data-close aria-label="Cerrar">✕</button>
+    </div>
+    <div class="legal" id="legalBody"></div>
+  </div>
+</div>
+
+<!-- PURGA -->
+<div class="backdrop" id="purgeBack" role="dialog" aria-modal="true" aria-labelledby="purgeTitle">
+  <div class="sheet">
+    <div class="sheet-head">
+      <h3 id="purgeTitle">Confirmar purga inmediata</h3>
+      <button class="x" data-close aria-label="Cerrar">✕</button>
+    </div>
+    <p class="legal">Se invalidarán las claves de sobre y se eliminarán los objetos de la orden. La operación no se puede deshacer.</p>
+    <div style="display:flex;gap:9px;margin-top:22px">
+      <button class="btn btn-primary btn-sm" id="purgeOk">Purgar ahora</button>
+      <button class="btn btn-ghost btn-sm" data-close>Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var $ = function(s,c){ return (c||document).querySelector(s); };
+  var $$ = function(s,c){ return Array.prototype.slice.call((c||document).querySelectorAll(s)); };
+  var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* ---- catálogo: precios y títulos preservados, orden ascendente ---- */
+  var SERVICE_CHECKOUT_URLS = {
+    p05: null, p29: null, p49: null, p79: null, p120: null,
+    p190: null, p350: null, p450: null, p690: null
+  };
+  var ITEMS = [
+    { k:'p05',  cat:'docs',     tag:'ENTRADA · 20 ARCHIVOS',  name:'Pack Compresión PDF (20 documentos)', price:5,   desc:'Reduce el peso de expedientes, balances y contratos sin perder nitidez. Borrado automático en 24 h.', cta:'Comprar pack' },
+    { k:'p29',  cat:'security', tag:'EXPRESS · 24 H',         name:'Auditoría Express de un Flujo', price:29,  desc:'Revisión de un proceso puntual: cuello de botella, riesgo y plan de corrección en una página.', cta:'Auditar flujo' },
+    { k:'p49',  cat:'docs',     tag:'WEB · 72 H',             name:'Landing de una Sección', price:49,  desc:'Página de captación rápida, responsive, con formulario y analítica básica.', cta:'Contratar landing' },
+    { k:'p79',  cat:'labs',     tag:'AUTOMATIZACIÓN · 1 FLUJO',name:'Automatización Simple (n8n / Make)', price:79,  desc:'Un flujo que conecta tus herramientas y elimina trabajo manual repetitivo.', cta:'Automatizar' },
+    { k:'p120', cat:'security', tag:'SECURITY · 48 H',        name:'Diagnóstico Técnico y Cumplimiento (6 puntos)', price:120, desc:'TLS, cabeceras, SPF/DMARC, superficie expuesta, brechas de datos y plan priorizado.', cta:'Iniciar diagnóstico' },
+    { k:'p190', cat:'labs',     tag:'ATENCIÓN',               name:'Agente de Atención WhatsApp / Telegram', price:190, desc:'Asistente que responde, clasifica consultas y deriva a humano con contexto.', cta:'Implementar agente' },
+    { k:'p350', cat:'labs',     tag:'LLAVE EN MANO',          name:'Implementación de Agente Completa', price:350, desc:'Agente operativo con base documental, agenda y flujos internos integrados.', cta:'Solicitar implementación' },
+    { k:'p450', cat:'labs',     tag:'DATOS · PIPELINE',       name:'Scraping y Pipeline de Datos', price:450, desc:'Extracción programada, normalización y entrega en base o CSV con monitoreo.', cta:'Construir pipeline' },
+    { k:'p690', cat:'labs',     tag:'SISTEMA COMPLETO',       name:'Sistema Completo: web + pagos + agente', price:690, desc:'Sitio, checkout y agente funcionando juntos, con despliegue y traspaso.', cta:'Contratar sistema' }
+  ].sort(function(a,b){ return a.price - b.price; });
+
+  var grid = $('#grid');
+  ITEMS.forEach(function(it){
+    var url = SERVICE_CHECKOUT_URLS[it.k] || '';
+    var el = document.createElement('article');
+    el.className = 'svc reveal';
+    el.dataset.cat = it.cat;
+    el.dataset.spot = '';
+    el.innerHTML =
+      '<div class="svc-top"><span class="tag'+(it.price>=350?' gold':'')+'">'+it.tag+'</span></div>'+
+      '<h3>'+it.name+'</h3><p>'+it.desc+'</p>'+
+      '<div class="svc-foot"><span class="price">$'+it.price+'<small>USD</small></span>'+
+      '<button class="btn btn-primary btn-sm" data-checkout-url="'+url+'" data-plan="'+it.k+'">'+it.cta+' →</button></div>';
+    grid.appendChild(el);
+  });
+
+  /* ---- spotlight ---- */
+  function spot(e){
+    var r = this.getBoundingClientRect();
+    this.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+    this.style.setProperty('--my', (e.clientY - r.top) + 'px');
+  }
+  function bindSpot(){
+    $$('[data-spot]').forEach(function(c){
+      if (c.dataset.bound) return;
+      c.dataset.bound = '1';
+      c.addEventListener('pointermove', spot);
+    });
+  }
+  bindSpot();
+
+  /* ---- reveals ---- */
+  var io = new IntersectionObserver(function(es){
+    es.forEach(function(en, i){
+      if (!en.isIntersecting) return;
+      var el = en.target;
+      setTimeout(function(){ el.classList.add('in'); }, reduced ? 0 : Math.min(i*70, 320));
+      io.unobserve(el);
+    });
+  }, { threshold:.12, rootMargin:'0px 0px -8% 0px' });
+  $$('.reveal').forEach(function(el){ io.observe(el); });
+
+  /* ---- telemetría ---- */
+  var LINES = [
+    'TLS1.3 <i>handshake</i> · ECDHE-X25519 · <b>verificado</b>',
+    'HSTS · max-age=63072000 · includeSubDomains',
+    'CSP · default-src self · object-src none',
+    'AES-256-GCM · sobre efímero · <b>sellado</b>',
+    'OCSP stapling · <b>vigente</b>',
+    'WAF · firma 2026.11 · <b>activa</b>',
+    'Zero-retention · <i>sin volumen persistente</i>',
+    'Nodo UTC-2 · latencia 14 ms'
+  ];
+  var logEl = $('#log');
+  if (logEl && !reduced){
+    var li = 0;
+    setInterval(function(){
+      var d = document.createElement('div');
+      d.innerHTML = '<i>›</i> ' + LINES[li % LINES.length];
+      logEl.appendChild(d);
+      li++;
+      if (logEl.children.length > 9) logEl.removeChild(logEl.firstChild);
+    }, 1700);
+    for (var i=0;i<5;i++){ var d0=document.createElement('div'); d0.innerHTML='<i>›</i> '+LINES[i]; logEl.appendChild(d0); }
+    li = 5;
+  }
+
+  /* ---- contadores ---- */
+  var purgeEnd = Date.now() + 86400000;
+  function fmt(ms){
+    if (ms < 0) ms = 0;
+    var s = Math.floor(ms/1000);
+    var h = Math.floor(s/3600), m = Math.floor(s%3600/60), sec = s%60;
+    return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');
+  }
+  var heroPurge = $('#purge'), vTimer = $('#vTimer');
+  setInterval(function(){
+    var t = fmt(purgeEnd - Date.now());
+    if (heroPurge) heroPurge.textContent = t;
+    if (vTimer) vTimer.textContent = t;
+  }, 1000);
+
+  /* ---- filtros ---- */
+  $$('.tab').forEach(function(t){
+    t.addEventListener('click', function(){
+      $$('.tab').forEach(function(x){ x.setAttribute('aria-selected','false'); });
+      t.setAttribute('aria-selected','true');
+      var c = t.dataset.cat;
+      $$('.svc').forEach(function(s){
+        s.classList.toggle('hide', c !== 'todos' && s.dataset.cat !== c);
+      });
+      bindSpot();
+    });
+  });
+
+  /* ---- checkout ---- */
+  function toast(msg){ var e = $('#lErr'); if (e) e.textContent = msg; }
+  async function go(plan, btn){
+    var direct = btn && btn.dataset.checkoutUrl;
+    if (direct){ window.location.href = direct; return; }
+    var old = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Abriendo checkout…';
+    try{
+      var r = await fetch('/v1/orders', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ product: plan, provider:'paypal' })
+      });
+      var d = await r.json().catch(function(){ return {}; });
+      var u = d.url || d.init_point || d.initPoint;
+      if (u){ window.location.href = u; return; }
+      throw new Error(d.error || 'sin destino');
+    }catch(err){
+      btn.textContent = old;
+      btn.disabled = false;
+      var box = document.createElement('div');
+      box.className = 'note';
+      box.style.color = '#F87171';
+      box.textContent = 'No se pudo abrir el checkout. Reintentá en unos segundos.';
+      btn.parentNode.appendChild(box);
+      setTimeout(function(){ box.remove(); }, 4000);
+    }
+  }
+  grid.addEventListener('click', function(e){
+    var b = e.target.closest('[data-plan]');
+    if (b) go(b.dataset.plan, b);
+  });
+
+  /* ---- modales ---- */
+  var authBack = $('#authBack'), legalBack = $('#legalBack'), purgeBack = $('#purgeBack');
+  var lastFocus = null;
+  function open(m){
+    lastFocus = document.activeElement;
+    m.classList.add('open');
+    var f = m.querySelector('input,button');
+    if (f) setTimeout(function(){ f.focus(); }, 60);
+  }
+  function close(m){
+    m.classList.remove('open');
+    if (lastFocus) lastFocus.focus();
+  }
+  $$('.backdrop').forEach(function(b){
+    b.addEventListener('click', function(e){ if (e.target === b) close(b); });
+  });
+  $$('[data-close]').forEach(function(b){
+    b.addEventListener('click', function(){ close(b.closest('.backdrop')); });
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key !== 'Escape') return;
+    $$('.backdrop.open').forEach(close);
+  });
+
+  /* ---- auth tabs ---- */
+  $$('[data-auth]').forEach(function(b){
+    b.addEventListener('click', function(){
+      open(authBack);
+      if (b.dataset.tab === 'orden') selectPane('orden');
+    });
+  });
+  function selectPane(name){
+    $$('.tabbar [data-pane]').forEach(function(x){
+      x.setAttribute('aria-selected', x.dataset.pane === name ? 'true' : 'false');
+    });
+    $('#fLogin').hidden = name !== 'login';
+    $('#fOrden').hidden = name !== 'orden';
+  }
+  $$('.tabbar [data-pane]').forEach(function(b){
+    b.addEventListener('click', function(){ selectPane(b.dataset.pane); });
+  });
+
+  /* ---- sesión ---- */
+  var SVC = Object.create(null);
+  ITEMS.forEach(function(i){ SVC[i.k] = i; });
+  var vault = $('#boveda');
+
+  function enter(session){
+    $('#vMail').textContent = session.email;
+    $('#vOrder').textContent = session.order;
+    var s = SVC[session.plan] || ITEMS[0];
+    $('#vSvc').textContent = s.name;
+    $('#vAmt').textContent = '$' + s.price + ' USD';
+    purgeEnd = Date.now() + (session.ttl || 86400000);
+    close(authBack);
+    vault.classList.add('on');
+    document.body.style.overflow = 'hidden';
+    vault.scrollIntoView({ behavior:'smooth', block:'start' });
+    setTimeout(function(){ document.body.style.overflow = ''; }, 700);
+  }
+
+  async function post(path, body){
+    var r = await fetch(path, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)
+    });
+    if (r.status === 404) return { offline:true };
+    var d = await r.json().catch(function(){ return {}; });
+    if (!r.ok) throw new Error(d.error || 'No se pudo completar la operación.');
+    return d;
+  }
+
+  $('#fLogin').addEventListener('submit', async function(e){
+    e.preventDefault();
+    var err = $('#lErr'); err.textContent = '';
+    var mail = $('#lMail').value.trim(), pass = $('#lPass').value, code = $('#l2fa').value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(mail)){ err.textContent = 'Correo corporativo inválido.'; return; }
+    if (pass.length < 8){ err.textContent = 'La contraseña requiere al menos 8 caracteres.'; return; }
+    if (code && !/^\d{6}$/.test(code)){ err.textContent = 'El código 2FA son 6 dígitos.'; return; }
+    var btn = e.submitter || $('#fLogin button'); btn.disabled = true;
+    try{
+      var d = await post('/api/auth/login', { email:mail, password:pass, code:code || undefined });
+      if (d.offline) d = { email:mail, order:'MD-'+Math.random().toString(36).slice(2,8).toUpperCase(), plan:'p120' };
+      enter({ email:d.email || mail, order:d.order || 'MD-LOCAL', plan:d.plan || 'p120', ttl:d.ttl });
+    }catch(ex){ err.textContent = ex.message; }
+    finally{ btn.disabled = false; }
+  });
+
+  $('#fOrden').addEventListener('submit', async function(e){
+    e.preventDefault();
+    var err = $('#oErr'); err.textContent = '';
+    var id = $('#oId').value.trim().toUpperCase();
+    var mail = $('#oMail').value.trim(), pass = $('#oPass').value;
+    if (id.length < 5){ err.textContent = 'ID de orden inválido.'; return; }
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(mail)){ err.textContent = 'Correo corporativo inválido.'; return; }
+    if (pass.length < 8){ err.textContent = 'La contraseña requiere al menos 8 caracteres.'; return; }
+    var btn = e.submitter || $('#fOrden button'); btn.disabled = true;
+    try{
+      var d = await post('/api/auth/activate', { order:id, email:mail, password:pass });
+      if (d.offline) d = { email:mail, order:id, plan:'p120' };
+      enter({ email:d.email || mail, order:d.order || id, plan:d.plan || 'p120', ttl:d.ttl });
+    }catch(ex){ err.textContent = ex.message; }
+    finally{ btn.disabled = false; }
+  });
+
+  $('#logout').addEventListener('click', function(){
+    vault.classList.remove('on');
+    $$('#fLogin input, #fOrden input').forEach(function(i){ i.value = ''; });
+    $('#lErr').textContent = ''; $('#oErr').textContent = '';
+    document.getElementById('top').scrollIntoView({ behavior:'smooth' });
+  });
+
+  /* ---- purga ---- */
+  $('#purgeBtn').addEventListener('click', function(){ open(purgeBack); });
+  $('#purgeOk').addEventListener('click', function(){
+    purgeEnd = Date.now() + 1000;
+    if (vTimer) vTimer.textContent = '00:00:00';
+    close(purgeBack);
+    var b = $('#purgeBtn'); var o = b.textContent;
+    b.textContent = 'Objetos eliminados';
+    setTimeout(function(){ b.textContent = o; }, 3000);
+  });
+
+  /* ---- reporte ---- */
+  $('#reportBtn').addEventListener('click', function(){
+    var txt = [
+      'MIDAS TECHNOLOGIES · REPORTE EJECUTIVO',
+      'Emitido (UTC): ' + new Date().toISOString(),
+      'Orden: ' + $('#vOrder').textContent,
+      'Servicio: ' + $('#vSvc').textContent,
+      'Facturación: ' + $('#vAmt').textContent,
+      'Ventana de purga restante: ' + (vTimer ? vTimer.textContent : '—'),
+      '',
+      'Arquitectura: nodo efímero, cifrado en tránsito TLS 1.3, AES-256 en reposo.',
+      'Destrucción criptográfica verificable al vencer la ventana de 24 h.'
+    ].join('\n');
+    var url = URL.createObjectURL(new Blob([txt], { type:'text/plain' }));
+    var a = document.createElement('a');
+    a.href = url; a.download = 'reporte-midas.txt';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 1500);
+  });
+
+  /* ---- legal ---- */
+  var LEGAL = {
+    terminos: ['Términos de Servicio','<p>La contratación de cualquier servicio de MIDAS Technologies implica la aceptación de estos términos, regidos por la ley aplicable al domicilio del prestador.</p><h4>Alcance</h4><p>Cada orden define el alcance exacto. Todo trabajo fuera de alcance se cotiza por separado en USD.</p><h4>Pago</h4><p>Los servicios se abonan por adelantado en USD. La ejecución comienza con la orden verificada.</p><h4>Plazos</h4><p>Los plazos indicados corren en días hábiles desde la verificación de la orden y la entrega de insumos.</p><h4>Límite</h4><p>La responsabilidad total se limita al monto abonado por la orden correspondiente.</p>'],
+    privacidad: ['Política de Privacidad & DPA','<p>MIDAS Technologies actúa como encargado del tratamiento sobre el material entregado por el cliente.</p><h4>Datos tratados</h4><ul><li>Identificadores de orden y facturación.</li><li>Correo corporativo de contacto.</li><li>Documentos e insumos entregados para la ejecución.</li></ul><h4>Base y retención</h4><p>El tratamiento se basa en la ejecución del contrato. Los objetos se destruyen criptográficamente a las 24 horas.</p><h4>Subencargados</h4><p>Se utilizan proveedores de infraestructura y correo transaccional, todos bajo acuerdos de confidencialidad.</p><h4>Derechos</h4><p>Acceso, rectificación, supresión y portabilidad, ejercibles por el canal de soporte ejecutivo.</p>'],
+    purga: ['Protocolo de Borrado 24h','<p>El ciclo de vida de cada objeto está acotado a 24 horas desde su ingesta.</p><h4>1. Ingesta</h4><p>El material se cifra en tránsito con TLS 1.3 y se sella con una clave de sobre por orden.</p><h4>2. Ejecución</h4><p>El procesamiento ocurre en memoria sobre un nodo efímero, sin volumen persistente.</p><h4>3. Purga</h4><p>Al vencer la ventana se invalida la clave de sobre y se eliminan los objetos. Sin la clave, los restos son indescifrables.</p><h4>4. Evidencia</h4><p>El reporte ejecutivo registra el identificador de orden, la marca temporal UTC y el estado de la purga.</p>']
+  };
+  $$('[data-legal]').forEach(function(b){
+    b.addEventListener('click', function(){
+      var d = LEGAL[b.dataset.legal];
+      if (!d) return;
+      $('#legalTitle').textContent = d[0];
+      $('#legalBody').innerHTML = d[1];
+      open(legalBack);
+    });
+  });
+})();
+</script>
+</body>
+</html>

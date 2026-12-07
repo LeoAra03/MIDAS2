@@ -33,12 +33,21 @@ services:
     networks: [private, public]
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3); sys.exit(0 if r.status in (200,503) else 1)"]
-      interval: 30s
+      # `print(ready)` siempre sale 0; se exige exit=1 cuando `ready` es False para que Docker marque unhealthy.
+      test: ["CMD", "python", "-c", "import mail,sys; s=mail.config_status(); print(s); sys.exit(0 if s['ready'] else 1)"]
+      interval: 60s
       timeout: 5s
-      retries: 5
+      retries: 3
       start_period: 20s
   caddy:
     depends_on: [agent]
 volumes:
   agent-tmp: {}
+# Redes creadas por compose.prod.yaml (proyecto `midas`): external evita que `down` intente borrarlas.
+networks:
+  private:
+    external: true
+    name: midas_private
+  public:
+    external: true
+    name: midas_public

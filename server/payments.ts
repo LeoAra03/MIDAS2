@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Order, PrismaClient } from '@prisma/client';
-import { PRODUCTS, formatClp, formatUsd, quoteOrder, resolvePlan } from './catalog';
+import { PRODUCTS, effectiveOrderUsd, formatClp, formatUsd, quoteOrder, resolvePlan, usdIntFromCents } from './catalog';
 import { hashJobToken } from './auth';
 import { notifyOrderEvent, opsEmail, supportEmail } from './notify';
 
@@ -85,8 +85,9 @@ async function markOrderPaid(
     if (dup && dup.id !== order.id) return 'PAID';
   }
 
-  const product = PRODUCTS[order.plan];
+  const product = resolvePlan(order.plan);
   const ttlSeconds = product?.kind === 'pdf_pack' ? ORDER_TTL_SECONDS : 30 * 86400;
+  const fallbackUsd = effectiveOrderUsd(order.plan, order.priceUsd);
   const tokenHash = hashJobToken(orderAccessToken(order));
   const updated = await prisma.order.updateMany({
     where: { id: order.id, status: { not: 'PAID' } },
@@ -96,6 +97,7 @@ async function markOrderPaid(
       expiresAt: new Date(Date.now() + ttlSeconds * 1000),
       tokenHash,
       provider: details.provider,
+      ...(order.priceUsd <= 0 && fallbackUsd > 0 ? { priceUsd: fallbackUsd } : {}),
       ...(details.paymentId ? { mpPaymentId: details.paymentId } : {}),
       ...(details.email && !order.customerEmail ? { customerEmail: details.email } : {}),
     },
@@ -194,8 +196,8 @@ export function registerPayments(app: FastifyInstance, prisma: PrismaClient) {
     } else if (order.status === 'PAID' && order.expiresAt <= now) {
       order.status = 'EXPIRED';
     }
-    const product = PRODUCTS[order.plan];
-    const usdCents = (order.priceUsd || product?.usd || 0) * 100;
+    const product = resolvePlan(order.plan);
+    const usdCents = effectiveOrderUsd(order.plan, order.priceUsd) * 100;
     const base = {
       ref: order.publicRef,
       plan: order.plan,
@@ -271,7 +273,7 @@ export function registerPayments(app: FastifyInstance, prisma: PrismaClient) {
         plan: product.key,
         maxFiles: product.maxFiles,
         priceClp: quote.clp,
-        priceUsd: Math.round(quote.usdCents / 100),
+        priceUsd: usdIntFromCents(quote.usdCents),
         provider: prov,
         coupon: quote.coupon,
         customerEmail: email || null,

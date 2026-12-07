@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Order, PrismaClient } from '@prisma/client';
 import { hashJobToken } from './auth';
-import { PRODUCTS } from './catalog';
+import { effectiveOrderUsd, resolvePlan } from './catalog';
 import { hashPassword, normalizeRef, verifyPassword } from './password';
 import { orderAccessToken } from './payments';
 import { deleteObject } from './storage';
@@ -11,7 +11,7 @@ const REF_RE = /^MD-[A-Z0-9]{6,16}-[A-F0-9]{4,8}$/;
 const ACTIVE = ['PAID', 'REVIEW'];
 
 function payload(order: Order) {
-  const product = PRODUCTS[order.plan];
+  const product = resolvePlan(order.plan);
   return {
     ok: true,
     ref: order.publicRef,
@@ -19,7 +19,7 @@ function payload(order: Order) {
     email: order.authEmail ?? order.customerEmail ?? '',
     plan: order.plan,
     title: product?.title ?? order.plan,
-    usd: order.priceUsd,
+    usd: effectiveOrderUsd(order.plan, order.priceUsd),
     status: order.status.toLowerCase(),
     expiresAt: order.expiresAt.toISOString(),
     ttl: Math.max(0, order.expiresAt.getTime() - Date.now()),

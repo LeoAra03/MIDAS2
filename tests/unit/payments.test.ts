@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
-import { PRODUCTS, quoteOrder, resolvePlan } from '../../server/catalog';
+import { PLAN_ALIASES, PRODUCTS, effectiveOrderUsd, quoteOrder, resolvePlan, usdIntFromCents } from '../../server/catalog';
 import { isValidOrderRef, newOrderRef, orderAccessToken, unsubscribeSignature, verifyMpSignature, verifyUnsubscribe } from '../../server/payments';
 
 const OLD_ENV = { ...process.env };
@@ -53,6 +53,52 @@ test('quoteOrder aplica cupones válidos y rechaza inexistentes', () => {
 
   const bad = quoteOrder(PRODUCTS.p05, 'FALSO');
   assert.equal(bad.error, 'COUPON_INVALID');
+});
+
+test('W4 priceUsd entero sale del catálogo para los 9 planes y todos los alias, incluido suelto → p05', () => {
+  for (const p of Object.values(PRODUCTS)) {
+    const q = quoteOrder(p);
+    assert.equal(q.error, undefined);
+    assert.equal(usdIntFromCents(q.quote!.usdCents), p.usd, p.key);
+    assert.equal(effectiveOrderUsd(p.key, 0), p.usd, p.key);
+    assert.equal(effectiveOrderUsd(p.key.toUpperCase(), 0), p.usd, p.key);
+    assert.equal(effectiveOrderUsd(p.key, p.usd), p.usd, p.key);
+  }
+  assert.equal(PLAN_ALIASES.suelto, 'p05');
+  assert.equal(resolvePlan('suelto')?.key, 'p05');
+  assert.equal(resolvePlan('suelto')?.kind, 'pdf_pack');
+  assert.equal(effectiveOrderUsd('suelto', 0), PRODUCTS.p05.usd);
+  assert.equal(effectiveOrderUsd('SUELTO', 0), PRODUCTS.p05.usd);
+  assert.equal(effectiveOrderUsd('diagnostico', 0), PRODUCTS.p120.usd);
+  for (const [alias, canonical] of Object.entries(PLAN_ALIASES)) {
+    assert.equal(effectiveOrderUsd(alias, 0), PRODUCTS[canonical].usd, alias);
+  }
+  // Respeta un monto ya persistido (>0) y no inventa precio para planes desconocidos.
+  assert.equal(effectiveOrderUsd('suelto', 4), 4);
+  assert.equal(effectiveOrderUsd('plan-inexistente', 0), 0);
+  assert.equal(usdIntFromCents(0), 0);
+  assert.equal(usdIntFromCents(450), 5);
+  assert.equal(usdIntFromCents(62100), 621);
+});
+
+test('W4 backfill suelto es idempotente y usa exactamente los montos p05 de server/catalog.ts', () => {
+  const rel = 'prisma/migrations/20261207182500_backfill_price_usd_suelto/migration.sql';
+  const tracked = execFileSync('git', ['ls-files', rel], { encoding: 'utf8' }).trim();
+  const exists = readFileSync(join(process.cwd(), rel), 'utf8');
+  assert.ok(tracked === rel || exists.length > 0, 'migración de backfill presente');
+  // Normaliza comillas/espacios para comparar contra catálogo sin depender de formato.
+  const normalized = exists.replace(/"/g, '').replace(/\s+/g, ' ').trim();
+  assert.match(normalized, new RegExp(`UPDATE Order SET priceUsd = ${PRODUCTS.p05.usd} WHERE plan = 'suelto' AND priceUsd = 0 AND priceClp = ${PRODUCTS.p05.clp};`));
+  // Condición de guarda priceUsd = 0: una segunda ejecución no selecciona filas ya actualizadas.
+  const price = { plan: 'suelto', priceUsd: 0, priceClp: PRODUCTS.p05.clp };
+  const matches = (r: typeof price) => r.plan === 'suelto' && r.priceUsd === 0 && r.priceClp === PRODUCTS.p05.clp;
+  assert.equal(matches(price), true);
+  const once = matches(price) ? { ...price, priceUsd: PRODUCTS.p05.usd } : price;
+  const twice = matches(once) ? { ...once, priceUsd: PRODUCTS.p05.usd } : once;
+  assert.deepEqual(twice, once);
+  assert.equal(once.priceUsd, 5);
+  // Una fila suelto con CLP distinto (descuento/acuerdo manual) no se toca.
+  assert.equal(matches({ plan: 'suelto', priceUsd: 0, priceClp: 3990 }), false);
 });
 
 test('orderAccessToken es determinista por orden y distinto entre órdenes', () => {

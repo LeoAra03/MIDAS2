@@ -8,6 +8,7 @@ import fcntl
 import imaplib
 import json
 import os
+import smtplib
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -178,10 +179,25 @@ def act_draft(deadline: float, manual: bool = False) -> str:
     return f"{n} borradores ({gemini_n} con {llm.last_model or 'Gemini'})"
 
 
+def _send_mail(to: str, subject: str, body: str, variant: str = "") -> tuple[bool, str]:
+    """Envía dejando siempre traza `via=smtp`/`via=brevo` sin que un OSError sin clave Brevo tumbe el ciclo."""
+    try:
+        ok, detail = mail.send(to, subject, body, variant)
+    except (OSError, smtplib.SMTPException) as exc:
+        return False, f"via=smtp {type(exc).__name__}: {exc}"[:200]
+    if detail.startswith("via="):
+        return ok, detail[:200]
+    channel = "brevo" if (mail.BREVO and not mail.smtp_configured()) else "smtp"
+    suffix = f" {detail}" if detail else ""
+    return ok, f"via={channel}{suffix}"[:200]
+
+
 def act_send(deadline: float, manual: bool = False) -> str:
     if not mail.ready():
         return "sin Brevo/SMTP configurado"
-    if mail.BREVO:
+    # Si sólo hay Brevo (sin SMTP), evita quemar intentos ante clave inválida. Con SMTP configurado
+    # se intenta primero SMTP IPv4 y el fallback a Brevo ya reporta su propio HTTP en `agt_msgs.error`.
+    if mail.BREVO and not mail.smtp_configured():
         live = mail.live_check(3)
         if not live.get("ok"):
             code = f"HTTP {live['http']}" if live.get("http") else str(live.get("error", "red"))
@@ -208,9 +224,9 @@ def act_send(deadline: float, manual: bool = False) -> str:
         if db.is_suppressed(em):
             db.suppress(em)
             continue
-        ok, err = mail.send(em, row["subject"], row["body"], str(row.get("variant") or ""))
+        ok, err = _send_mail(em, row["subject"], row["body"], str(row.get("variant") or ""))
         if ok:
-            db.ex("update agt_msgs set status='sent',sent_at=now(),error=null where id=%s", (row["msg_id"],))
+            db.ex("update agt_msgs set status='sent',sent_at=now(),error=%s where id=%s", (err[:40], row["msg_id"]))
             db.ex("update agt_leads set status='sent',sent_at=now(),touches=1,updated_at=now() where id=%s", (row["lead_id"],))
             n += 1
             if GAP > 0:
@@ -274,15 +290,15 @@ def act_followups(deadline: float, manual: bool = False) -> str:
                 db.suppress(str(row["email"]))
                 continue
             d = draft.generate(row, step)
-            ok, err = mail.send(str(row["email"]), d.subject, d.body, d.variant)
+            ok, err = _send_mail(str(row["email"]), d.subject, d.body, d.variant)
             if not ok:
-                if any(code in err for code in ("401", "402", "429", "auth")):
+                if any(code in err for code in ("401", "402", "429", "auth", "Auth")):
                     return f"{n} seguimientos (detenido: {err})"
                 continue
             db.ex(
-                "insert into agt_msgs(lead_id,step,subject,body,status,sent_at,variant,llm_model,prompt_version) "
-                "values(%s,%s,%s,%s,'sent',now(),%s,%s,%s)",
-                (row["id"], step, d.subject, d.body, d.variant, d.llm_model, d.prompt_version),
+                "insert into agt_msgs(lead_id,step,subject,body,status,sent_at,variant,llm_model,prompt_version,error) "
+                "values(%s,%s,%s,%s,'sent',now(),%s,%s,%s,%s)",
+                (row["id"], step, d.subject, d.body, d.variant, d.llm_model, d.prompt_version, err[:40]),
             )
             new_status = "closed" if step == 3 else "sent"
             db.ex(
@@ -397,7 +413,7 @@ def maybe_alert_consecutive_failures(summary: str) -> bool:
         f"Último error LLM: {llm.last_error}\n\n"
         "Revisa /root/DIAGNOSTICO.txt y el panel /ops."
     )
-    ok, _ = mail.send(to, "[MIDAS] ALERTA: 2 ciclos fallidos seguidos", body)
+    ok, _ = _send_mail(to, "[MIDAS] ALERTA: 2 ciclos fallidos seguidos", body)
     if ok:
         db.set_setting("last_fail_alert_ts", str(time.time()))
     return ok

@@ -1,13 +1,20 @@
+# Contexto Docker acotado a lo que consumen server.Dockerfile y web.Dockerfile.
 node_modules/
 .next/
 out/
 .git/
+.gitignore
+.github/
 .env
 .env.*
 coverage/
 tests/
 docs/
-!src/
-!src/**
-!next.config.mjs
+gpu-lab/
+site-src/
+tools/
+agent/
+ops/
+arena/
+*.tar.gz
 README.md

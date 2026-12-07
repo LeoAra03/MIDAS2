@@ -78,3 +78,11 @@ Arena fija la rama de trabajo local en `arena/a52225e6-midas2` y no permite camb
   4. Se usa `--project-directory /opt/app` para no activar código W1 aún sin merge. Al recrear el stack, `midas-api-1` pasa de la imagen sin tag `6259042486d6` a `ghcr.io/leoara03/midas-api:latest` (`279765e6330a`, misma imagen que ya corre `midas-worker-1`); ambas de 2,21 GB hasta W3.
 - Gate después: pendiente.
 - Estado: en curso.
+- Resultado VPS (run `47871718544`, worktree `80f41d1` removido; respaldo `/root/bak-w2-1796662380`):
+  - Gate antes: `exit=3` (`pass=43 fail=3 n/a=4`, `/root/GO-LIVE-20261207-165217.txt`).
+  - `config -q` combinado OK; `config -q --no-consistency` en solitario OK; estricto en solitario `rc=1` sólo por `depends_on: postgres` cruzado (decisión 2).
+  - Healthcheck con bind-mount `/opt/app/agent:/app:ro`: `ready=True` → `rc=0`; `ready=False` → `rc=1`.
+  - Recreación aislada de `agent` OK (`d9a230a6e5b5` → `9a9583717339`). Luego `down_rc=0` + `up_rc=0` inmediato bajo `/tmp/midas-compose.lock`; readiness OK en ~20 s: 6 contenedores arriba, 0 reiniciando, `midas-agent-1` `(healthy)` con `hc_interval=1m0s` y el `sys.exit` nuevo; `midas_private` (6 contenedores) y `midas_public` (2) y los 4 volúmenes `midas_*` intactos.
+  - `midas-api-1` quedó en `ghcr.io/leoara03/midas-api:latest` (`279765e6330a`), igual a `midas-worker-1`; la imagen vieja `6259042486d6` quedó sin contenedores (se gestionará en W3, nunca con `system prune -a`).
+- Gate después: `exit=3` (`pass=43 fail=3 n/a=4`, `/root/GO-LIVE-20261207-165423.txt`). `C12` y `C20` PASS; siguen `C19`, `C22`, `C38` por credencial/egreso de correo.
+- Estado: verificado en producción; **abierto para squash** por `exit=3≠0`.

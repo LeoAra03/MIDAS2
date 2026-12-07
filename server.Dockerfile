@@ -11,28 +11,44 @@ WORKDIR /workspace
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY prisma ./prisma
-# Genera el cliente con el motor nativo de esta misma base y deja sólo dependencias de producción.
-# Se retiran sólo artefactos no usados en runtime Node: sourcemaps/tipos, WASM de motores SQL ajenos
-# a PostgreSQL, fuentes/copias extra de pdf-lib y la copia duplicada del binario de esbuild.
+# Genera el cliente nativo de esta misma base y deja sólo dependencias de producción.
+# Poda verificada contra PostgreSQL real (migrate deploy/status + CRUD PrismaClient + gs + /health):
+# - sourcemaps y declaraciones de tipos; peer opcional `typescript` (tsx usa esbuild);
+# - copias redundantes de libquery_engine fuera de .prisma/client y cliente duplicado del CLI;
+# - WASM/base64 de query/compiler/schema engine (runtime y migrate usan los binarios nativos;
+#   se conserva prisma_schema_build_bg.wasm, requerido por el CLI para leer el schema);
+# - effect/dist/esm (@prisma/config CJS carga dist/cjs), formatos extra de pdf-lib y esbuild duplicado.
 RUN npx prisma generate \
     && npm prune --omit=dev \
     && npm cache clean --force \
     && rm -rf /root/.npm /tmp/* \
     && find node_modules -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -delete \
-    && for db in mysql sqlite sqlserver cockroachdb; do \
+    && for db in mysql sqlite sqlserver cockroachdb postgresql; do \
          rm -f "node_modules/@prisma/client/runtime/query_engine_bg.${db}.wasm-base64.js" \
                "node_modules/@prisma/client/runtime/query_engine_bg.${db}.wasm-base64.mjs" \
                "node_modules/@prisma/client/runtime/query_compiler_bg.${db}.wasm-base64.js" \
-               "node_modules/@prisma/client/runtime/query_compiler_bg.${db}.wasm-base64.mjs" \
-               "node_modules/prisma/build/query_engine_bg.${db}.wasm"; \
+               "node_modules/@prisma/client/runtime/query_compiler_bg.${db}.wasm-base64.mjs"; \
        done \
-    && rm -rf node_modules/pdf-lib/es node_modules/pdf-lib/src node_modules/pdf-lib/ts3.4 node_modules/pdf-lib/yarn.lock \
+    && rm -rf node_modules/typescript \
+              node_modules/prisma/prisma-client \
+              node_modules/effect/dist/esm \
+              node_modules/pdf-lib/es node_modules/pdf-lib/src \
+              node_modules/pdf-lib/ts3.4 node_modules/pdf-lib/dist node_modules/pdf-lib/yarn.lock \
+    && rm -f node_modules/prisma/libquery_engine-*.so.node \
+             node_modules/@prisma/engines/libquery_engine-*.so.node \
+             node_modules/@prisma/client/libquery_engine-*.so.node \
+             node_modules/@prisma/client/runtime/libquery_engine-*.so.node \
+             node_modules/.prisma/client/query_engine_bg.wasm \
+             node_modules/prisma/build/query_engine_bg.*.wasm \
+             node_modules/prisma/build/query_compiler_bg.*.wasm \
+             node_modules/prisma/build/schema_engine_bg.wasm \
     && if [ -f node_modules/@esbuild/linux-x64/bin/esbuild ] && [ -f node_modules/esbuild/bin/esbuild ]; then \
          rm -f node_modules/esbuild/bin/esbuild \
          && ln -s ../@esbuild/linux-x64/bin/esbuild node_modules/esbuild/bin/esbuild; \
        fi \
     && test -f node_modules/.prisma/client/index.js \
-    && ls node_modules/.prisma/client/libquery_engine-*.so.node >/dev/null
+    && ls node_modules/.prisma/client/libquery_engine-*.so.node >/dev/null \
+    && ls node_modules/@prisma/engines/schema-engine-* >/dev/null
 COPY server ./server
 
 FROM alpine:3.21 AS runtime

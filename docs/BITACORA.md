@@ -65,3 +65,16 @@ Arena fija la rama de trabajo local en `arena/a52225e6-midas2` y no permite camb
   - `agent.act_send(time.monotonic()+150, True)` real: `0 enviados` (0 borradores previos y posteriores; `enviados_30h=0`; no se quemaron `tries` ni se simularon envíos en DB).
 - Gate después: `exit=3` (`pass=43 fail=3 n/a=4`, `/root/GO-LIVE-20261207-164227.txt`; gate antes `exit=3` en `/root/GO-LIVE-20261207-164135.txt`). `C20` `mail ready` PASS.
 - Estado: código y tests verificados; **abierto para squash** porque `exit=3≠0` y falta ≥1 envío real, bloqueado exclusivamente por ausencia de `BREVO_API_KEY` válida y filtrado saliente 587/465. `/opt/app` sigue `main@9f1afe4` con `suciedad=0`.
+
+### 2026-12-07 16:55 UTC — W2: Redes externas y healthcheck real en compose.agent.yaml (inicio)
+- Rama WO: `wo/w2`.
+- Gate antes: `exit=3` (`/root/GO-LIVE-20261207-164227.txt`; se toma uno nuevo al abrir la ventana W2).
+- Relevos sin mutación: runs `47870576589`, `47870855712`, `47871133303`.
+- Qué cambió: `compose.agent.yaml` — bloque final `networks:` con `private: {external: true, name: midas_private}` y `public: {external: true, name: midas_public}`; healthcheck de `agent` a `python -c "import mail,sys; s=mail.config_status(); print(s); sys.exit(0 if s['ready'] else 1)"` con `interval: 60s`, `timeout: 5s`, `retries: 3`, `start_period: 20s`.
+- Decisión:
+  1. El comando sugerido `python -c "import mail;print(mail.config_status()['ready'])"` imprime `False` pero sale `0`, marcando healthy un agente sin correo; se usa `sys.exit(0 if s['ready'] else 1)` (verificado con `ready=True` → 0 y `ready=False` → 1). La salud de ciclos queda en `C22`/`selfcheck` y la supervisión del proceso en `restart: unless-stopped` sobre `app.py`.
+  2. `compose.agent.yaml` es overlay de `compose.prod.yaml`: `config -q` en solitario falla en `depends_on: postgres` (servicio definido en `compose.prod.yaml`) aun con `required: false` en Compose v5.8.1, y `caddy:` es stub de merge sin imagen. Para no contaminar el merge productivo con perfiles ni duplicar `postgres`/`caddy` (WORKORDERS: "sin tocar servicios"), no se altera `depends_on`. Criterio de validación: `config -q` sobre la invocación real `-f compose.prod.yaml -f compose.agent.yaml` (exit 0) y `config -q --no-consistency` en solitario; queda documentada esta desviación del comando de un solo archivo.
+  3. `docker compose down` opera por labels sobre TODO el proyecto `midas`. Un `down` con sólo `compose.agent.yaml` seguido de `up -d` de ese archivo dejaría 5 servicios abajo y fallaría en el stub `caddy`. Se ejecuta `down && up -d` sobre el proyecto combinado bajo `/tmp/midas-compose.lock`, con `up -d` inmediato garantizado por `trap` (regla 5), verificando antes 0 jobs `QUEUED`/`RUNNING` y redes/volúmenes intactos después.
+  4. Se usa `--project-directory /opt/app` para no activar código W1 aún sin merge. Al recrear el stack, `midas-api-1` pasa de la imagen sin tag `6259042486d6` a `ghcr.io/leoara03/midas-api:latest` (`279765e6330a`, misma imagen que ya corre `midas-worker-1`); ambas de 2,21 GB hasta W3.
+- Gate después: pendiente.
+- Estado: en curso.

@@ -1,5 +1,5 @@
 import type { Order } from '@prisma/client';
-import { PRODUCTS, formatClp, formatUsd } from './catalog';
+import { effectiveOrderUsd, formatClp, formatUsd, resolvePlan } from './catalog';
 import { unsubscribeSignature } from './unsubscribe';
 
 const BREVO_API = 'https://api.brevo.com/v3/smtp/email';
@@ -110,9 +110,9 @@ export async function notifyOrderEvent(
   order: Order,
   event: 'PAID' | 'REVIEW' | 'BRIEF',
 ): Promise<boolean> {
-  const product = PRODUCTS[order.plan];
+  const product = resolvePlan(order.plan);
   const title = product?.title ?? order.plan;
-  const usd = formatUsd((order.priceUsd || (product?.usd ?? 0)) * 100);
+  const usd = formatUsd(effectiveOrderUsd(order.plan, order.priceUsd) * 100);
   const clp = formatClp(order.priceClp);
   const base = siteBase();
   const lines = [

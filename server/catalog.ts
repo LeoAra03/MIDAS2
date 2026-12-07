@@ -139,6 +139,21 @@ export function quoteOrder(product: Product, couponInput?: string | null): { quo
   return { quote: { product, coupon: code, discountPct: pct, usdCents, clp } };
 }
 
+/** Entero USD persistido en Order.priceUsd (la columna es Int; usdCents conserva el detalle de cupón). */
+export function usdIntFromCents(usdCents: number): number {
+  if (!Number.isFinite(usdCents) || usdCents <= 0) return 0;
+  return Math.round(usdCents / 100);
+}
+
+/**
+ * USD entero efectivo de una orden: prioriza el monto persistido (>0) y, para filas históricas en 0,
+ * resuelve claves y alias (`suelto` → `p05`, `diagnostico` → `p120`, …) desde este mismo catálogo.
+ */
+export function effectiveOrderUsd(plan: unknown, priceUsd: number | null | undefined): number {
+  if (typeof priceUsd === 'number' && Number.isFinite(priceUsd) && priceUsd > 0) return Math.round(priceUsd);
+  return resolvePlan(plan)?.usd ?? 0;
+}
+
 export function formatUsd(cents: number): string {
   const value = cents / 100;
   return Number.isInteger(value) ? `$${value} USD` : `$${value.toFixed(2)} USD`;

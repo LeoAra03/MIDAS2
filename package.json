@@ -15,7 +15,7 @@
     "db:generate": "prisma generate",
     "lint": "eslint . --max-warnings=0",
     "scan:secrets": "node scripts/scan-secrets.mjs",
-    "test:unit": "tsx --test tests/unit/*.test.ts",
+    "test:unit": "tsx --test --test-reporter=./tests/gha-reporter.mjs tests/unit/*.test.ts",
     "test:agent": "python3 -m unittest discover -s agent/tests -v"
   },
   "dependencies": {

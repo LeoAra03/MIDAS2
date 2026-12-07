@@ -57,6 +57,11 @@ Arena fija la rama de trabajo local en `arena/a52225e6-midas2` y no permite camb
   3. Sin `BREVO_API_KEY`, `OSError`/`TimeoutError`/`SMTPAuthenticationError` se relanzan originales desde `mail`; `agent._send_mail()` los acota a `via=smtp …` en `agt_msgs.error` para que el ciclo no aborte por excepción.
   4. En Python 3 `SMTPException` hereda de `OSError`: se exceptúa primero `SMTPAuthenticationError` y luego otros `SMTPException` (p. ej. 550 destinatario) para que un rechazo de buzón NO caiga a Brevo; y si DATA ya fue aceptado, un fallo en `QUIT` no dispara reenvío duplicado.
   5. Payload Brevo incluye `sender`, `to`, `subject`, `htmlContent` (escapado) y conserva `textContent`, `List-Unsubscribe` RFC 8058 y tags A/B.
-- Verificación local: `pytest agent/tests -q` → **39 passed**; `python3 -m unittest discover -s agent/tests` → **39 OK**; `ruff check agent/` limpio; `scan:secrets` OK.
-- Gate después: pendiente verificación VPS.
-- Estado: en curso.
+- Verificación local: `pytest agent/tests -q` → **39 passed**; `python3 -m unittest discover -s agent/tests` → **39 OK**; `ruff check agent/` limpio; `scan:secrets` OK. Durante los tests nuevos se detectó y corrigió que `SMTPException` hereda de `OSError`, lo que habría enviado también `SMTPRecipientsRefused` al fallback.
+- Verificación VPS (runs `47869548121` y `47870054044`, worktree temporal `/opt/app-wo-w1` @ `1fe1412`/`65bc40b`, removido al terminar):
+  - `python -m unittest discover -s tests` dentro de `midas-agent:latest`: **39 tests OK**.
+  - `mail.config_status()`: `{'ready': True, 'from_configured': True, 'brevo_api': False, 'smtp': True, 'smtp_family': 'ipv4', ...}`.
+  - Sonda real sin escritura en DB (corregida con `docker run -i` tras un primer intento sin `-i` que no ejecutó stdin): `_send_mail` → `ok=False det=via=smtp TimeoutError: timed out elapsed=6.06s`; `mail.send` sin clave → propaga `TimeoutError: timed out elapsed=6.01s`. Desaparece el engañoso `ENETUNREACH` de IPv6 y el corte queda acotado a 6 s.
+  - `agent.act_send(time.monotonic()+150, True)` real: `0 enviados` (0 borradores previos y posteriores; `enviados_30h=0`; no se quemaron `tries` ni se simularon envíos en DB).
+- Gate después: `exit=3` (`pass=43 fail=3 n/a=4`, `/root/GO-LIVE-20261207-164227.txt`; gate antes `exit=3` en `/root/GO-LIVE-20261207-164135.txt`). `C20` `mail ready` PASS.
+- Estado: código y tests verificados; **abierto para squash** porque `exit=3≠0` y falta ≥1 envío real, bloqueado exclusivamente por ausencia de `BREVO_API_KEY` válida y filtrado saliente 587/465. `/opt/app` sigue `main@9f1afe4` con `suciedad=0`.

@@ -1,17 +1,20 @@
 set -uo pipefail
+TD=$(mktemp -d /tmp/w2-cfg.XXXXXX)
+trap 'rm -rf "$TD"' EXIT
+cp /opt/app/compose.agent.yaml "$TD/compose.agent.yaml"
+cat >> "$TD/compose.agent.yaml" <<'YAML'
+networks:
+  private: { external: true, name: midas_private }
+  public: { external: true, name: midas_public }
+YAML
+echo "=== config -q candidato W2 (solo networks) ==="
 cd /opt/app
-echo "=== Version compose ==="
-docker compose version
-echo "=== config -q solo compose.agent.yaml (actual) ==="
-docker compose --env-file .env.prod -f compose.agent.yaml config -q 2>&1; echo "rc_solo=$?"
-echo "--- config (sin secretos: solo servicios/redes/depends_on) ---"
-docker compose --env-file .env.prod -f compose.agent.yaml config 2>&1 | grep -vE ':[[:space:]]+[A-Za-z0-9_+/=.-]{12,}$' | head -60 || true
-echo "=== config -q combinado actual ==="
-docker compose --env-file .env.prod -f compose.prod.yaml -f compose.agent.yaml config -q 2>&1; echo "rc_comb=$?"
-echo "=== Redes existentes y labels de proyecto ==="
-docker network ls --format '{{.Name}} | {{.Driver}}' | grep midas
-docker ps --format '{{.Names}}' | while read -r c; do
-  docker inspect "$c" --format '{{.Name}} project={{index .Config.Labels "com.docker.compose.project"}} svc={{index .Config.Labels "com.docker.compose.service"}} cfg={{index .Config.Labels "com.docker.compose.project.config_files"}}'
-done
-echo "=== Redes declaradas en redes docker ==="
-for n in midas_private midas_public; do docker network inspect "$n" --format '{{.Name}} external_label={{index .Labels "com.docker.compose.network"}} containers={{len .Containers}}'; done
+docker compose --env-file .env.prod -f "$TD/compose.agent.yaml" config -q 2>&1; echo "rc_q=$?"
+echo "--- config completo (errores si los hay) ---"
+docker compose --env-file .env.prod -f "$TD/compose.agent.yaml" config --no-interpolate 2>&1 | tail -8; echo "rc_full=${PIPESTATUS[0]}"
+echo "=== config -q combinado con candidato ==="
+docker compose --env-file .env.prod -f compose.prod.yaml -f "$TD/compose.agent.yaml" config -q 2>&1; echo "rc_comb=$?"
+
+echo "=== Jobs activos antes de evaluar recreacion ==="
+docker exec midas-postgres-1 psql -U filekit -d filekit -c "select status, count(*) from jobs where status in ('QUEUED','RUNNING') group by 1;"
+docker exec midas-redis-1 redis-cli info keyspace 2>/dev/null || true

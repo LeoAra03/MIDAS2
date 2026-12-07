@@ -59,7 +59,8 @@ psql_query() {
 }
 
 snapshot_protegida() {
-  psql_query <<'SQL' | tr -d '[:space:]'
+  # psql -tA puede incluir etiquetas de comando; se toma sólo la fila de datos exacta.
+  psql_query <<'SQL' | grep -E '^[0-9]+:[0-9]+:[0-9]+$' | tail -1 | tr -d '[:space:]'
 select count(*) || ':' || coalesce(sum("priceClp"),0) || ':' || coalesce(sum("priceUsd"),0)
 from "Order"
 where "mpPaymentId" = :'protected_mp';
@@ -73,7 +74,7 @@ if ! [[ "$ANTES" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]]; then
 fi
 
 if [ "$MODE" = "dry-run" ]; then
-  RES="$(psql_query <<'SQL' | tr -d '[:space:]'
+  RES="$(psql_query <<'SQL' | grep -E '^[0-9]+\|[0-9]+$' | tail -1 | tr -d '[:space:]'
 with objetivo as (
   select o.id
   from "Order" o
@@ -99,7 +100,8 @@ SQL
   exit 0
 fi
 
-RES="$(psql_query <<'SQL' | tr -d '[:space:]'
+# Con BEGIN/COMMIT explícitos psql -tA imprime también líneas BEGIN y COMMIT alrededor del conteo.
+RES="$(psql_query <<'SQL' | grep -E '^[0-9]+\|[0-9]+$' | tail -1 | tr -d '[:space:]'
 begin;
 with objetivo as (
   select o.id

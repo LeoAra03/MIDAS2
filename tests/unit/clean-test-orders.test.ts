@@ -24,10 +24,13 @@ fi
 if printf '%s' "$SQL" | grep -qE '^[[:space:]]*delete[[:space:]]+from[[:space:]]+jobs'; then
   IDX=$(cat "$DIR/idx" 2>/dev/null || echo 0)
   echo $((IDX + 1)) > "$DIR/idx"
+  # Replica psql -tA real: imprime etiquetas BEGIN y COMMIT además de la fila N|M.
+  printf 'BEGIN\\n'
   case "$IDX" in
 ${resultados.map((r, i) => `    ${i}) printf '%s\\n' '${r}';;`).join('\n')}
     *) printf '0|0\\n';;
   esac
+  printf 'COMMIT\\n'
   exit 0
 fi
 printf '%s\\n' '${opciones.dry ?? '2|1'}'

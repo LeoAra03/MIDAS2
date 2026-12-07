@@ -849,5 +849,22 @@ footer{padding:52px 0 40px;border-top:1px solid var(--hair)}
   });
 })();
 </script>
+
+<script data-cta-telegram>
+(function(){
+  var TG='https://t.me/ARTEMISMIDASBOT';
+  var n=0;
+  document.querySelectorAll('a[href*="wa.me"],a[data-wa]').forEach(function(a){
+    a.href=TG; a.target='_blank'; a.rel='noopener'; n++;
+    if(/whatsapp/i.test(a.textContent)) a.textContent=a.textContent.replace(/whatsapp/ig,'Telegram');
+  });
+  if(!n){
+    var b=document.createElement('a');
+    b.href=TG; b.target='_blank'; b.rel='noopener'; b.textContent='Escribinos por Telegram';
+    b.style.cssText='position:fixed;right:18px;bottom:18px;z-index:9999;padding:14px 20px;border-radius:999px;background:#0f172a;color:#fff;font:600 14px system-ui;text-decoration:none;border:1px solid rgba(255,255,255,.25);box-shadow:0 10px 30px rgba(0,0,0,.45)';
+    document.body.appendChild(b);
+  }
+})();
+</script>
 </body>
 </html>

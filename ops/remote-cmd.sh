@@ -1,95 +1,41 @@
 set -euo pipefail
 
-echo "=== PASO 1: git en /opt/app ==="
+echo "=== PASO 1: inspeccionar arena/run1 vs main y origin/main ==="
 cd /opt/app
-git log -1 --oneline
-DIRTY=$(git status --porcelain)
-if [ -n "$DIRTY" ]; then printf '%s\n' "$DIRTY"; else echo "<git status --porcelain vacio>"; fi
-echo "rama=$(git rev-parse --abbrev-ref HEAD)"
+git log --oneline -5 HEAD
+git branch -vv | head -15
+git fetch -q origin main
+echo "main_local=$(git rev-parse main) origin_main=$(git rev-parse origin/main) head=$(git rev-parse HEAD)"
+git log --oneline main..HEAD || true
+echo "--- diff main..HEAD --stat ---"
+git diff --stat main..HEAD || true
+git ls-remote origin refs/heads/arena/run1 refs/heads/main | awk '{print "remoto:", $1, $2}'
 
-echo "=== PASO 2: gate go-live y exit real ==="
-set +e
-OUT=$(bash /root/go-live.sh 2>&1); RC=$?
-printf '%s\n' "$OUT" | grep -E '^FAIL|^pass=' || true
-echo "gate_exit=$RC"
-set -e
-printf '%s\n' "$OUT" | tail -2
-df -h / | tail -1
-
-echo "=== PASO 3: contenedores e imagenes (local vs GHCR) ==="
-docker ps --format '{{.Names}} {{.Status}}'
-docker images --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}}'
-docker inspect midas-api-1 midas-worker-1 --format '{{.Name}} Config.Image={{.Config.Image}} Image={{.Image}}'
-docker image inspect ghcr.io/leoara03/midas-api:latest --format 'latest_id={{.Id}} RepoDigests={{json .RepoDigests}} os={{.Os}} creada={{.Created}}' 2>/dev/null || true
-
-echo "=== PASO 4: compose config -q ==="
-set +e
-docker compose --env-file .env.prod -f compose.prod.yaml -f compose.agent.yaml config -q
-CE=$?
-set -e
-echo "compose_exit=$CE"
-
-echo "=== PASO 5: agent/mail.py (100-160) y live_check/act_send en /opt/app@main ==="
-sed -n '100,160p' agent/mail.py
-grep -n 'live_check\|act_send' agent/agent.py
-
-echo "=== PASO 6: Brevo en .env.prod (sin valores) y DNS publico midas-tech.tech ==="
-BK=$(grep '^BREVO_API_KEY=' /opt/app/.env.prod | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r')
-SE=$(grep '^SENDER_EMAIL=' /opt/app/.env.prod | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r')
-echo "env_prod_BREVO_len=${#BK} sender_dominio=${SE#*@} DAILY_CAP=$(grep '^DAILY_CAP=' /opt/app/.env.prod | cut -d= -f2-)"
-if [ -n "$BK" ]; then
-  set +e
-  BC=$(curl -s -o /tmp/preflight-brevo-acct.json -w '%{http_code}' -m 10 -H "api-key: $BK" https://api.brevo.com/v3/account)
-  set -e
-  chmod 600 /tmp/preflight-brevo-acct.json
-  echo "brevo_account_http=$BC"
-  if [ "$BC" = "200" ]; then
-    curl -s -m 10 -H "api-key: $BK" https://api.brevo.com/v3/senders/domains -o /root/brevo-dominios.json
-    chmod 600 /root/brevo-dominios.json
-    python3 - <<'PY'
-import json
-try:
-    d = json.load(open("/root/brevo-dominios.json"))
-    for dom in d.get("domains", []):
-        print("dominio_brevo:", dom.get("name"), "verified=", dom.get("verified"), "authenticated=", dom.get("authenticated"))
-except Exception as exc:
-    print("parse_dominios:", type(exc).__name__)
-PY
+echo "=== PASO 2: restaurar /opt/app a main sin perder commits ==="
+if [ -z "$(git status --porcelain)" ]; then
+  REMOTE_R1=$(git ls-remote origin refs/heads/arena/run1 | awk '{print $1}')
+  if [ "$(git rev-parse HEAD)" != "238b6fd9d0000000000000000000000000000000" ] && [ -n "$REMOTE_R1" ]; then
+    echo "arena/run1 respaldada en origin: $REMOTE_R1"
+  else
+    git branch -f respaldo/arena-run1-20261207 HEAD 2>/dev/null || git branch respaldo/arena-run1-20261207 HEAD
+    echo "respaldo local creado: respaldo/arena-run1-20261207 -> $(git rev-parse --short HEAD)"
   fi
-  rm -f /tmp/preflight-brevo-acct.json
+  git checkout main
+  if [ "$(git rev-parse main)" = "$(git rev-parse origin/main)" ]; then
+    echo "main alineado con origin/main: $(git log -1 --oneline)"
+  else
+    echo "AVISO: main local=$(git rev-parse --short main) difiere de origin/main=$(git rev-parse --short origin/main); no se fuerza reset"
+  fi
 else
-  echo "brevo_account_http=sin_clave_en_env_prod"
+  echo "ABORTADO: /opt/app tiene cambios sin commitear"
+  exit 1
 fi
-unset BK
-ls -la /root/ | grep -iE 'brevo|dns|dkim|dmarc' || echo "<sin archivos brevo/dns nuevos en /root>"
-python3 - <<'PY'
-import json, urllib.parse, urllib.request
-names = [
-    ("midas-tech.tech", "A"),
-    ("midas-tech.tech", "TXT"),
-    ("_dmarc.midas-tech.tech", "TXT"),
-    ("mail._domainkey.midas-tech.tech", "TXT"),
-    ("s1._domainkey.midas-tech.tech", "CNAME"),
-    ("s2._domainkey.midas-tech.tech", "CNAME"),
-    ("sib1.midas-tech.tech", "CNAME"),
-    ("sib2.midas-tech.tech", "CNAME"),
-    ("r.midas-tech.tech", "CNAME"),
-    ("img.midas-tech.tech", "CNAME"),
-]
-for name, rtype in names:
-    url = "https://dns.google/resolve?" + urllib.parse.urlencode({"name": name, "type": rtype})
-    try:
-        with urllib.request.urlopen(url, timeout=6) as r:
-            d = json.load(r)
-        ans = [a.get("data", "")[:150] for a in d.get("Answer", []) if a.get("type") != 46]
-        print(f"DNS {name} {rtype}: status={d.get('Status')} ans={ans if ans else '<vacio>'}")
-    except Exception as exc:
-        print(f"DNS {name} {rtype}: {type(exc).__name__}")
-PY
 
-echo "=== PASO 7: conteos reales agt_msgs y ordenes ==="
-docker exec midas-postgres-1 psql -U filekit -d filekit -c "select status, (sent_at is null) as sent_at_nulo, tries, count(*) from agt_msgs group by 1,2,3 order by 1,2,3;"
-docker exec midas-postgres-1 psql -U filekit -d filekit -tAc "select 'failed_reencolables='||count(*) from agt_msgs where status='failed' and sent_at is null;"
-docker exec midas-postgres-1 psql -U filekit -d filekit -c 'select "publicRef", plan, "priceUsd", "priceClp", status, coalesce(provider,'"'"'-'"'"') as provider, ("mpPaymentId" is not null) as tiene_mp from "Order" order by "createdAt" desc;'
+echo "=== PASO 3: bitacora preflight en /root/BITACORA.md ==="
+printf '%s\n' '2026-12-07 17:45 [PREFLIGHT-2] gate_exit=4 (pass=42 fail=4 n/a=4, /root/GO-LIVE-20261207-174240.txt): C13 fuera de main (/opt/app estaba en arena/run1@238b6fd, limpio; se devuelve a main con respaldo), C19 Brevo 401 (BREVO_API_KEY len=0 en .env.prod), C22 salud 85 (2 ciclos fallidos en send), C38 0 envios 30h. Disco 73%. midas-tech.tech devuelve NXDOMAIN (status=3) en A/TXT/_dmarc/mail._domainkey/s1/s2/sib1/sib2/r/img: zona aun no delegada/publicada en proveedor; panel pegado sin valores Copy. failed reencolables sent_at IS NULL = 44 (1 failed con sent_at NO nulo se excluye). Ordenes: 0 MD-%; 1 PAID historica 29cb5016 (suelto, 4990 CLP, priceUsd=0) + 7 PENDING hex con priceUsd=0. midas-api: latest 279765e6330a es build local (RepoDigest == image ID, 2026-12-06T04:02:23Z), no indice GHCR.' >> /root/BITACORA.md
+chmod 600 /root/BITACORA.md
 
+echo "=== PASO 4: verificacion C13 sin correr todo el gate ==="
+echo "rama=$(git rev-parse --abbrev-ref HEAD) sha=$(git rev-parse --short HEAD) suciedad=$(git status --porcelain | wc -l)"
+docker ps --format '{{.Names}} {{.Status}}'
 echo "run_exit=0"

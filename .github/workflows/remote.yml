@@ -11,11 +11,12 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: remote-diag-arena
+  group: remote-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   run:
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - name: preparar

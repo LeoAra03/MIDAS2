@@ -86,3 +86,19 @@ Arena fija la rama de trabajo local en `arena/a52225e6-midas2` y no permite camb
   - `midas-api-1` quedó en `ghcr.io/leoara03/midas-api:latest` (`279765e6330a`), igual a `midas-worker-1`; la imagen vieja `6259042486d6` quedó sin contenedores (se gestionará en W3, nunca con `system prune -a`).
 - Gate después: `exit=3` (`pass=43 fail=3 n/a=4`, `/root/GO-LIVE-20261207-165423.txt`). `C12` y `C20` PASS; siguen `C19`, `C22`, `C38` por credencial/egreso de correo.
 - Estado: verificado en producción; **abierto para squash** por `exit=3≠0`.
+
+### 2026-12-07 17:15 UTC — W3: Imagen midas-api multi-stage <400 MB (inicio)
+- Rama WO: `wo/w3`.
+- Gate antes: se toma al abrir la ventana W3 (último `exit=3`, `/root/GO-LIVE-20261207-165423.txt`).
+- Qué cambió: `server.Dockerfile` (multi-stage), `.dockerignore`, `package.json` + `package-lock.json`.
+- Decisión:
+  1. **Archivo real**: el repo no tiene `Dockerfile` raíz; CI (`ci.yml` job `images`, matrix `{file: server.Dockerfile, name: api}`), `compose.ci.yaml`, `compose.yaml` y `compose.prod.yaml` (vía `ghcr.io/leoara03/midas-api:latest`) usan `server.Dockerfile`. Se implementa ahí en vez de crear un `Dockerfile` huérfano que CI ignoraría.
+  2. **Diagnóstico de los 2,21 GB** (run `47872651697`): capa `npm ci` 1,19 GB (incluye caché npm y ~490 MB de `@next`/`next`/`@img`/`react`/`@heyputer` que `server/` no importa) + `prisma generate` 58,1 MB + base `node:22-bookworm-slim` 329 MB descomprimidos en containerd + GS 84,1 MB.
+  3. **Frontend estático a `devDependencies`**: `next.config.mjs` usa `output: 'export'` y `web.Dockerfile`/`ci.yml` corren `npm ci` completo; `next`, `react`, `react-dom`, `@heyputer/puter.js` pasan a `devDependencies` con exactamente las mismas versiones (lockfile: sólo 71 flags `"dev": true`). Se mantiene `prisma` CLI en `dependencies` porque `api` arranca con `npx prisma migrate deploy && npm run api` (carga `@prisma/config`→`effect` de forma eager).
+  4. **Base Alpine 3.21 (`nodejs<23` + `npm` + `ghostscript` + `openssl` + `ca-certificates` + `font-freefont`)**: medida en `docker images` de este VPS con containerd (runs `47873549102`, `47874173700`), `node:22-bookworm-slim` solo pesa 329 MB y `debian:bookworm-slim` + tarball Node oficial + GS 421 MB (imposible <400 MB con app); la base Alpine con GS y fuentes pesa **241 MB**. Cambia libc a musl y motor Prisma a `linux-musl-openssl-3.0.x` (oficial) y GS 10.00→10.08: se exige E2E funcional en CI y smoke real de `migrate deploy`, CRUD Prisma, `gs /ebook` y `/health` antes de cualquier corte productivo. Se añade `font-freefont` porque Alpine sin fuentes dejaba `fc-list` vacío.
+  5. **Poda acotada en stage build**: `npm ci` (con devDeps) → `prisma generate` → `npm prune --omit=dev` → borrado de caché npm, `*.map`/`*.d.*` (66,5 MB), WASM base64 de MySQL/SQLite/SQLServer/CockroachDB (datasource es `postgresql`), `pdf-lib/{es,src,ts3.4,yarn.lock}` (`main` es `cjs/index.js`) y duplicado de `esbuild/bin/esbuild` (symlink a `@esbuild/linux-x64`). Runtime sin toolchain, `USER node` (UID/GID 1000) y `npm_config_cache=/tmp/npm-cache` para `npx` con `read_only: true`.
+  6. `.dockerignore` cubre `.git`, `tests`, `docs`, `gpu-lab`, `site-src`, `tools`, `agent`, `ops`, `.env*`, `out/`, `coverage/`; conserva `src/`, `public/`, `prisma/` y `deploy/oracle/web.conf` (requerido por `web.Dockerfile`).
+  7. VPS tiene 458 MB RAM (179 MB disponibles): `NODE_OPTIONS=--max-old-space-size=192` en build; no se levanta un segundo stack `midas-ci` en el VPS (la matriz E2E corre en el runner de GitHub Actions).
+- Verificación local: `tsc --noEmit` OK, `eslint . --max-warnings=0` OK, `test:unit` 17/17 OK, `scan:secrets` OK.
+- Gate después: pendiente build candidato, smoke, E2E CI y corte de `api`/`worker`.
+- Estado: en curso.

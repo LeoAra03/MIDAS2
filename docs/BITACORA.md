@@ -36,5 +36,27 @@ Arena fija la rama de trabajo local en `arena/a52225e6-midas2` y no permite camb
   4. `BREVO_API_KEY` en `/opt/app/.env.prod` está vacía (largo 0); la clave antigua de `/opt/app/.env` (largo 89) responde `HTTP 401` y ya figura en `/root/ROTACION-PENDIENTE.txt`. No se copia ni se modifica `.env.prod` (regla 6: no llegó clave nueva por chat). Si `C19` queda en `HTTP 000`, quedará explícito como bloqueo externo de credencial Brevo.
   5. La privada `/root/arena_key` fue pegada en chat y su pública (`root@MIDAS`, huella `SHA256:as/QTPOi4tZpEG4GY6SdbXmVsTtv8qmq1ERxsP1NhcI`) ya estaba en `authorized_keys[3]`. No se usa ni se guarda; se revoca esa línea conservando `leo@LeoPC` y `arena-audit-2026-12-04` (`/root/arena-key.sh` sólo reinstala `arena-audit`).
   6. `docs/BITACORA.md` se versiona en git: crearlo sin trackear en `/opt/app/docs/` haría fallar `C13` (`git status --porcelain` cuenta no trackeados).
-- Gate después: pendiente.
+- Qué cambió (aplicado en runs `47863971870`, `47864505644` y lectura `47867361449`):
+  - Respaldo `/root/bak-f0-1796660085` (`go-live.sh`, `authorized_keys`) y `bash /opt/app/backup.sh` → `/opt/backups/db-2026-12-07-161445.sql.gz` (22 596 B) con `gzip -t` OK antes de borrar filas.
+  - `apt-get purge -y libllvm18 libclang1-18 libclang-cpp18` (7 paquetes) + `apt-get autoremove -y --purge` (3 paquetes) + `apt-get clean` + `journalctl --vacuum-size=10M` (10,6 MB liberados de journal): `/` bajó de **76% a 73%** (`C25` PASS). `/opt/app/.env` quedó en `600`.
+  - `/root/go-live.sh`: `DEL()` con `order_id::text`, `C19` por HTTPS `https://api.brevo.com/v3/account`, `C14` coherente con Brevo/SMTP, `C24` con `-m 15 --retry 2`, `C33` siguiendo `downloadUrl` firmada de `GET /v1/jobs/:id`. `bash -n /root/go-live.sh` OK.
+  - Borrado transaccional (`docker exec -i`, corregido tras detectar que sin `-i` psql no recibía el heredoc): `md_sin_mp=0` (`C35` PASS); orden histórica `29cb501654bc414d8ef9db007bccc2ad` (`suelto`, PAID, `manual_…`, `priceClp=4990`, `priceUsd=0`) intacta para backfill en W4.
+  - Revocada `authorized_keys` de `root@MIDAS` (huella `SHA256:as/QTPOi…`) y eliminados `/root/arena_key{,.pub}`; quedan 2 claves (`leo@LeoPC`, `arena-audit-2026-12-04`).
+  - Puente `remote.yml` (sólo rama Arena por ahora): `concurrency.group` por `github.ref` y `timeout-minutes: 8`, tras un runner de Actions (`47864505644`) que quedó `in_progress` pese a terminar en VPS a las 16:19:53 UTC y no poder cancelarse por API (403).
+- Gate después: `exit=3` (`pass=43 fail=3 n/a=4`, `/root/GO-LIVE-20261207-161723.txt`). Pasan `C14`, `C24`, `C25`, `C33`, `C35`. Fallan `C19` (`API Brevo HTTP 401`), `C22` (salud 85, 2 ciclos fallidos en `send`), `C38` (0 envíos en 30 h).
+- Decisión de cierre parcial: los 5 ítems técnicos de F0 están aplicados y verificados; no se hace squash a `main` porque `exit=3≠0` (regla 3). Los 3 bloqueos restantes comparten causa externa: `BREVO_API_KEY` vacía en `.env.prod` (vieja de `.env` da 401) y salida TCP 587/465 filtrada por el proveedor del VPS (IPv4 `TimeoutError` a ~6 s; IPv6 `ENETUNREACH`). Mientras el gate no sea 0, el espejo operativo en VPS se escribe en `/root/BITACORA.md` (ya respaldado por `apply.sh`) y esta bitácora viaja en git para no romper `C13` con no trackeados en `/opt/app`.
+- Estado: aplicado en VPS, abierto por credencial de correo · Riesgos: sin canal de salida real hasta cargar `BREVO_API_KEY` vigente en `.env.prod` (ítem 3 de `/root/ROTACION-PENDIENTE.txt`) o habilitar SMTP saliente.
+
+### 2026-12-07 16:40 UTC — W1: Envío SMTP IPv4 con fallback HTTPS Brevo (inicio)
+- Rama WO: `wo/w1` (desde `arena/a52225e6-midas2`).
+- Gate antes: `exit=3` (`pass=43 fail=3 n/a=4`, `/root/GO-LIVE-20261207-161723.txt`).
+- Qué cambió: `agent/mail.py`, `agent/agent.py`, nuevo `agent/tests/test_mail.py`.
+- Decisión:
+  1. El enunciado menciona `pytest`, pero `package.json` y CI usan `unittest` stdlib: `test_mail.py` se escribe en `unittest` para pasar ambos sin añadir dependencias Python (regla 8).
+  2. `mail.send()` conserva la tupla `(ok, detalle)` para no romper callers ni mocks; `send_detailed()` expone `(ok, detalle, canal)`. En éxito `detalle='via=smtp'|'via=brevo'` y `act_send`/`act_followups` lo guardan en `agt_msgs.error` (en fallo, `via=<canal> <error>`).
+  3. Sin `BREVO_API_KEY`, `OSError`/`TimeoutError`/`SMTPAuthenticationError` se relanzan originales desde `mail`; `agent._send_mail()` los acota a `via=smtp …` en `agt_msgs.error` para que el ciclo no aborte por excepción.
+  4. En Python 3 `SMTPException` hereda de `OSError`: se exceptúa primero `SMTPAuthenticationError` y luego otros `SMTPException` (p. ej. 550 destinatario) para que un rechazo de buzón NO caiga a Brevo; y si DATA ya fue aceptado, un fallo en `QUIT` no dispara reenvío duplicado.
+  5. Payload Brevo incluye `sender`, `to`, `subject`, `htmlContent` (escapado) y conserva `textContent`, `List-Unsubscribe` RFC 8058 y tags A/B.
+- Verificación local: `pytest agent/tests -q` → **39 passed**; `python3 -m unittest discover -s agent/tests` → **39 OK**; `ruff check agent/` limpio; `scan:secrets` OK.
+- Gate después: pendiente verificación VPS.
 - Estado: en curso.

@@ -11,7 +11,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: remote
+  group: remote-diag-arena
   cancel-in-progress: false
 jobs:
   run:

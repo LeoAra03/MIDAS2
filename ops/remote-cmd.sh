@@ -1,35 +1,25 @@
-set -Eeuo pipefail
-echo "=== Conteo previo ==="
-docker exec midas-postgres-1 psql -U filekit -d filekit -tAc "select count(*) from \"Order\" where \"publicRef\" like 'MD-%' and \"mpPaymentId\" is null;"
-echo "=== Borrado transaccional (docker exec -i) ==="
-docker exec -i midas-postgres-1 psql -U filekit -d filekit -v ON_ERROR_STOP=1 <<'SQL'
-begin;
-delete from jobs where order_id::text in (select id from "Order" where "publicRef" like 'MD-%' and "mpPaymentId" is null);
-delete from "Order" where "publicRef" like 'MD-%' and "mpPaymentId" is null;
-commit;
-select count(*) as md_sin_mp_restantes from "Order" where "publicRef" like 'MD-%' and "mpPaymentId" is null;
-select "publicRef", plan, "priceUsd", "priceClp", status, coalesce(provider,'-') as provider, left(coalesce("mpPaymentId",''),7) as mp_prefijo from "Order" where status='PAID' or "mpPaymentId" is not null;
-SQL
-REST=$(docker exec midas-postgres-1 psql -U filekit -d filekit -tAc "select count(*) from \"Order\" where \"publicRef\" like 'MD-%' and \"mpPaymentId\" is null;" | tr -d '[:space:]')
-HIST=$(docker exec midas-postgres-1 psql -U filekit -d filekit -tAc "select count(*) from \"Order\" where id='29cb501654bc414d8ef9db007bccc2ad' and plan='suelto' and status='PAID' and \"mpPaymentId\" is not null;" | tr -d '[:space:]')
-[ "$REST" = "0" ] && [ "$HIST" = "1" ] && echo "verificacion_borrado=OK restantes=$REST historica_manual=$HIST"
+set -uo pipefail
+echo "=== Procesos relacionados con el run previo ==="
+timeout -k 2 8 ps -eo pid,ppid,stat,etime,wchan:22,args | grep -E 'rc\.sh|psql|go-live|dev/tcp|timeout 4|docker exec|curl' | grep -v grep | cut -c1-220 || true
 
-echo "=== Confirmacion rapida host -> Gmail 587/465 (3s, sin login) ==="
-for p in 587 465; do
-  timeout 4 bash -c "echo > /dev/tcp/64.233.186.108/$p" 2>/dev/null && echo "host 64.233.186.108:$p abierto" || echo "host 64.233.186.108:$p filtrado/timeout"
-done
+echo "=== Actividad PG (sin secretos) ==="
+timeout -k 2 10 docker exec midas-postgres-1 psql -U filekit -d filekit -c "select pid, state, wait_event_type, wait_event, now()-query_start as esperando, left(query,110) as query from pg_stat_activity where datname='filekit' and pid<>pg_backend_pid();" 2>&1 || true
+timeout -k 2 10 docker exec midas-postgres-1 psql -U filekit -d filekit -tAc "select 'md_sin_mp='||count(*) from \"Order\" where \"publicRef\" like 'MD-%' and \"mpPaymentId\" is null;" 2>&1 || true
 
-echo "=== GATE POST-F0 (repeticion tras borrado real) ==="
-set +e
-set -o pipefail
-bash /root/go-live.sh | grep -E '^PASS  C(14|19|24|25|33|35)|^FAIL|^pass='
-GRC=${PIPESTATUS[0]}
-set +o pipefail
-set -e
-LASTGL=$(ls -1t /root/GO-LIVE-*.txt | head -1)
-echo "gate_exit=$GRC archivo=$LASTGL"
-grep -E '^FAIL|^pass=' "$LASTGL" || true
-printf '%s %s [F0] gate_antes=7 (pass=39 fail=7) -> gate_despues=%s (%s) | disco=73%% | MD-%% sin MP=0 (historica manual intacta) | DEL order_id::text + C19 HTTPS + C33 downloadUrl + bash -n OK | respaldo=/root/bak-f0-1796660085 y /opt/backups/db-2026-12-07-161445.sql.gz | bloqueo remanente: BREVO_API_KEY sin valor valido en .env.prod (HTTP 401) y SMTP 587/465 filtrado.\n' \
-  "$(date +%F)" "$(date +%H:%M)" "$GRC" "$(grep '^pass=' "$LASTGL")" >> /root/BITACORA.md
-chmod 600 /root/BITACORA.md
-tail -2 /root/BITACORA.md
+echo "=== Cortar solo sondas /dev/tcp o rc.sh atascado del run previo ==="
+OLD=$(timeout -k 2 8 ps -eo pid,ppid,etime,args | grep -E 'bash -l /tmp/rc\.sh|/bin/bash -l /tmp/rc\.sh' | grep -v grep || true)
+printf '%s\n' "$OLD"
+OLDPID=$(printf '%s\n' "$OLD" | awk 'NR==1{print $1}')
+if [ -n "${OLDPID:-}" ]; then
+  CHILDREN=$(pgrep -P "$OLDPID" || true)
+  GRAND=""
+  for c in $CHILDREN; do GRAND="$GRAND $(pgrep -P "$c" || true)"; done
+  echo "hijos=$CHILDREN nietos=$GRAND"
+  # Solo corta procesos hijos de nuestro propio rc.sh previo (nunca dockerd/postgres/systemd).
+  kill -TERM $GRAND $CHILDREN "$OLDPID" 2>/dev/null || true
+  sleep 2
+  kill -KILL $GRAND $CHILDREN "$OLDPID" 2>/dev/null || true
+  echo "senal_enviada_a=$OLDPID"
+fi
+rm -f /tmp/rc.sh
+echo "diag_fin=OK"

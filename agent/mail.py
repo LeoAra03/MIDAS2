@@ -153,7 +153,21 @@ def send(to: str, subject: str, body: str, variant: str = "") -> tuple[bool, str
     if BREVO:
         ok, err = _api(to, subject, body, variant)
         # SMTP sólo es respaldo cuando Brevo no está configurado; no ocultar sus errores.
-        return (True, "via=brevo") if ok else (False, err)
+        if ok:
+            return True, "via=brevo"
+        if HOST and USER and PASS:
+            http_code: int | None = None
+            if "brevo HTTP " in err:
+                try:
+                    http_code = int(err.split("brevo HTTP ", 1)[1].split(":", 1)[0].strip())
+                except (TypeError, ValueError):
+                    http_code = None
+            transient = http_code is not None and 500 <= http_code < 600
+            network_error = http_code is None and err.startswith("brevo ")
+            if transient or network_error:
+                smtp_ok, smtp_err = _smtp(to, subject, body, variant)
+                return (True, "via=smtp") if smtp_ok else (False, smtp_err)
+        return False, err
     if HOST and USER and PASS:
         ok, err = _smtp(to, subject, body, variant)
         return (True, "via=smtp") if ok else (False, err)

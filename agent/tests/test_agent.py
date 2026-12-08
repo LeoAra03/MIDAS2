@@ -187,6 +187,20 @@ class DraftAndMailTests(unittest.TestCase):
             self.assertIn(str(code), err)
             smtp.assert_not_called()
 
+    def test_brevo_5xx_si_hace_fallback_smtp(self) -> None:
+        with (
+            mock.patch.object(mail, "BREVO", "test-key"),
+            mock.patch.object(mail, "HOST", "smtp.example.test"),
+            mock.patch.object(mail, "USER", "user@example.test"),
+            mock.patch.object(mail, "PASS", "test-password"),
+            mock.patch.object(mail, "_api", return_value=(False, "brevo HTTP 503: unavailable")),
+            mock.patch.object(mail, "_smtp", return_value=(True, "")) as smtp,
+        ):
+            ok, err = mail.send("lead@example.test", "Asunto", "Cuerpo")
+        self.assertTrue(ok)
+        self.assertEqual(err, "via=smtp")
+        smtp.assert_called_once()
+
     def test_smtp_solo_se_usa_sin_clave_brevo_y_anota_canal(self) -> None:
         with (
             mock.patch.object(mail, "BREVO", ""),

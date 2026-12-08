@@ -155,7 +155,11 @@ def act_draft(deadline: float, manual: bool = False) -> str:
     rows = db.qd(
         """select l.id,l.name,l.domain,l.email,l.city,l.vertical,l.website,l.notes from agt_leads l
            where l.status='queued' and not l.unsub and l.email is not null
-             and not exists (select 1 from agt_msgs m where m.lead_id=l.id and m.status in ('draft','queued','sent'))
+             and not exists (
+               select 1 from agt_msgs m where m.lead_id=l.id and (
+                 m.status in ('draft','queued','sent') or (m.status='failed' and m.sent_at is not null)
+               )
+             )
              and not exists (select 1 from agt_suppressions s where s.email_hash=l.email_hash)
            order by l.id limit %s""",
         (limit,),
@@ -210,7 +214,7 @@ def act_send(deadline: float, manual: bool = False) -> str:
             continue
         ok, err = mail.send(em, row["subject"], row["body"], str(row.get("variant") or ""))
         if ok:
-            db.ex("update agt_msgs set status='sent',sent_at=now(),error=null where id=%s", (row["msg_id"],))
+            db.ex("update agt_msgs set status='sent',sent_at=now(),error=%s where id=%s", (err, row["msg_id"]))
             db.ex("update agt_leads set status='sent',sent_at=now(),touches=1,updated_at=now() where id=%s", (row["lead_id"],))
             n += 1
             if GAP > 0:
@@ -218,7 +222,7 @@ def act_send(deadline: float, manual: bool = False) -> str:
         else:
             errors += 1
             # Fallo de credencial/cuenta del operador: no quemar tries del lead ni marcarlo failed.
-            if any(code in err for code in ("401", "402", "403", "535", "auth", "Authentication")):
+            if any(code in err for code in ("401", "402", "403", "429", "535", "auth", "Authentication")):
                 db.ex("update agt_msgs set error=%s where id=%s", (err[:200], row["msg_id"]))
                 break
             db.ex("update agt_msgs set error=%s, tries=coalesce(tries,0)+1 where id=%s", (err[:200], row["msg_id"]))
@@ -276,13 +280,13 @@ def act_followups(deadline: float, manual: bool = False) -> str:
             d = draft.generate(row, step)
             ok, err = mail.send(str(row["email"]), d.subject, d.body, d.variant)
             if not ok:
-                if any(code in err for code in ("401", "402", "429", "auth")):
+                if any(code in err for code in ("401", "402", "403", "429", "535", "auth", "Authentication")):
                     return f"{n} seguimientos (detenido: {err})"
                 continue
             db.ex(
-                "insert into agt_msgs(lead_id,step,subject,body,status,sent_at,variant,llm_model,prompt_version) "
-                "values(%s,%s,%s,%s,'sent',now(),%s,%s,%s)",
-                (row["id"], step, d.subject, d.body, d.variant, d.llm_model, d.prompt_version),
+                "insert into agt_msgs(lead_id,step,subject,body,status,sent_at,error,variant,llm_model,prompt_version) "
+                "values(%s,%s,%s,%s,'sent',now(),%s,%s,%s,%s)",
+                (row["id"], step, d.subject, d.body, err, d.variant, d.llm_model, d.prompt_version),
             )
             new_status = "closed" if step == 3 else "sent"
             db.ex(

@@ -152,9 +152,9 @@ def send(to: str, subject: str, body: str, variant: str = "") -> tuple[bool, str
         return False, "destinatario o remitente inválido"
     if BREVO:
         ok, err = _api(to, subject, body, variant)
-        # Solo caemos a SMTP si Brevo no está disponible/red; ante 401/402/429 se respeta el error.
-        if ok or not (HOST and USER and PASS) or "HTTP 4" in err:
-            return ok, err
+        # SMTP sólo es respaldo cuando Brevo no está configurado; no ocultar sus errores.
+        return (True, "via=brevo") if ok else (False, err)
     if HOST and USER and PASS:
-        return _smtp(to, subject, body, variant)
+        ok, err = _smtp(to, subject, body, variant)
+        return (True, "via=smtp") if ok else (False, err)
     return False, "sin BREVO_API_KEY ni SMTP configurados"

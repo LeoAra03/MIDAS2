@@ -1,3 +1,4 @@
-set -e
-# Puente operativo: no-op en merges de código. Las fases de operación se escriben aquí sólo en la rama arena/*.
-echo "puente remoto activo; sin cambios aplicados"
+set +e; set -o pipefail
+OUT=$(bash /root/go-live.sh 2>&1); RC=$?
+printf '%s\n' "$OUT" | grep -E '^FAIL|^pass=|^NO-GO|^GO' || true
+echo "gate_exit=$RC"

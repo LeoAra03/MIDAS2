@@ -2,6 +2,46 @@ set -Eeuo pipefail
 
 cd /opt/app
 
+if [ -r /tmp/midas-secrets.env ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . /tmp/midas-secrets.env
+  set +a
+fi
+
+echo "disk_before=$(df -h / | awk 'NR==2{print $5}')"
+apt-get -s purge libllvm18 libclang1-18 libclang-cpp18 >/dev/null 2>&1 || true
+apt-get autoremove --purge -y >/dev/null 2>&1 || true
+journalctl --vacuum-size=60M >/dev/null 2>&1 || true
+docker image prune -af >/dev/null 2>&1 || true
+find /var/log -name '*.gz' -delete
+ls -d /opt/site.prev.* 2>/dev/null | head -n -1 | xargs -r rm -rf || true
+ls -d /root/bak-* 2>/dev/null | head -n -2 | xargs -r rm -rf || true
+echo "disk_after=$(df -h / | awk 'NR==2{print $5}')"
+
+if [ -n "${BREVO_API_KEY:-}" ]; then
+  if grep -q '^BREVO_API_KEY=' .env.prod; then
+    sed -i "s|^BREVO_API_KEY=.*|BREVO_API_KEY=${BREVO_API_KEY}|" .env.prod
+  else
+    printf '\nBREVO_API_KEY=%s\n' "$BREVO_API_KEY" >> .env.prod
+  fi
+  chmod 600 .env.prod
+  BREVO_ACCOUNT="$(curl -sS -m 12 -o /dev/null -w '%{http_code}' -H "api-key: ${BREVO_API_KEY}" https://api.brevo.com/v3/account || true)"
+  echo "brevo_account_http=$BREVO_ACCOUNT"
+  curl -sS -m 12 -H "api-key: ${BREVO_API_KEY}" https://api.brevo.com/v3/senders |
+    python3 -c 'import json,sys; d=json.load(sys.stdin); print("brevo_senders="+",".join(str(s.get("email"))+":"+("active" if s.get("active") else "inactive") for s in d.get("senders",[]) if s))'
+  docker compose --env-file .env.prod -f compose.prod.yaml up -d --no-deps api agent >/dev/null
+else
+  echo "brevo_account_http=MISSING_SECRET"
+fi
+rm -f /tmp/midas-secrets.env
+
+IMAP_LEN="$(grep '^IMAP_PASS=' .env.prod 2>/dev/null | cut -d= -f2- | tr -d ' \r' | wc -c)"
+echo "imap_pass_chars=$IMAP_LEN"
+
+sleep 10
+docker ps --format '{{.Names}} {{.Status}}' | grep -E '^midas-(api|agent)-1 ' || true
+
 if [ ! -f /root/go-live.sh ]; then
   echo "gate_present=NO"
   echo "gate_exit=127"

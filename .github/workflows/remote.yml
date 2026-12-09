@@ -25,6 +25,7 @@ jobs:
       - name: ejecutar
         env:
           VPS_PASS: ${{ secrets.VPS_PASS }}
+          BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
         run: |
           set -o pipefail
           {
@@ -32,8 +33,17 @@ jobs:
             command -v sshpass >/dev/null || sudo apt-get install -y sshpass
             command -v sshpass >/dev/null || { echo "ERROR: sshpass no instalado"; exit 1; }
             if [ -z "${VPS_PASS:-}" ]; then echo "ERROR: secret VPS_PASS vacio o no accesible en este ref"; exit 1; fi
+            umask 077
+            : > /tmp/midas-secrets.env
+            if [ -n "${BREVO_API_KEY:-}" ]; then
+              printf 'BREVO_API_KEY=%q\n' "$BREVO_API_KEY" >> /tmp/midas-secrets.env
+            fi
             sshpass -p "$VPS_PASS" scp -o StrictHostKeyChecking=accept-new /tmp/rc.sh root@138.68.17.10:/tmp/rc.sh
+            if [ -s /tmp/midas-secrets.env ]; then
+              sshpass -p "$VPS_PASS" scp -o StrictHostKeyChecking=accept-new /tmp/midas-secrets.env root@138.68.17.10:/tmp/midas-secrets.env
+            fi
             sshpass -p "$VPS_PASS" ssh -o StrictHostKeyChecking=accept-new root@138.68.17.10 "bash -l /tmp/rc.sh"
+            rm -f /tmp/midas-secrets.env
           } 2>&1 | tee /tmp/out.log
       - name: publicar
         if: always()

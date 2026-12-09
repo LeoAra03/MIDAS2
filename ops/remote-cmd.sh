@@ -21,7 +21,7 @@ apt-get clean >/dev/null 2>&1 || true
 rm -rf /var/lib/apt/lists/* || true
 docker builder prune -af >/dev/null 2>&1 || true
 echo "disk_after=$(df -h / | awk 'NR==2{print $5}')"
-DISK_PCT="$(df -h / | awk 'NR==2{gsub(/%/,\"\",$5);print $5}')"
+DISK_PCT="$(df --output=pcent / | awk 'NR==2{gsub(/%/,"",$1);print $1}')"
 
 if [ -n "${BREVO_API_KEY:-}" ]; then
   if grep -q '^BREVO_API_KEY=' .env.prod; then

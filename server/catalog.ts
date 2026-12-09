@@ -26,14 +26,14 @@ export const PRODUCTS: Record<string, Product> = {
     key: 'p05', pillar: 'docs', kind: 'pdf_pack', badge: 'MIDAS DOCS · 20 ARCHIVOS',
     title: 'Pack Compresión PDF (20 documentos)',
     desc: 'Hasta 20 PDFs de 50 MB c/u optimizados para portales, licitaciones y correo. Activación automática y borrado en 24 h.',
-    usd: 5, clp: 4990, maxFiles: 20, slaHours: 0, totalUpfront: true,
+    usd: 2, clp: 1990, maxFiles: 20, slaHours: 0, totalUpfront: true,
     deliverables: ['20 compresiones con descarga inmediata', 'Tamaño máximo 50 MB por archivo', 'Borrado automático de originales y salidas a las 24 h'],
   },
   p29: {
     key: 'p29', pillar: 'security', kind: 'service', badge: 'EXPRESS · 24 H',
     title: 'Auditoría Express de un Flujo',
     desc: 'Revisión de un proceso puntual: cuello de botella, riesgo operativo y plan de corrección en una página.',
-    usd: 29, clp: 27990, maxFiles: 0, slaHours: 24, totalUpfront: true,
+    usd: 19, clp: 18990, maxFiles: 0, slaHours: 24, totalUpfront: true,
     deliverables: ['Informe ejecutivo de 1 página', '3 riesgos priorizados por impacto', 'Plan de corrección accionable en 24 h'],
   },
   p49: {

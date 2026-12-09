@@ -15,7 +15,7 @@ import { useMotionFx } from '../components/useMotionFx';
 import { captureAttribution } from '../lib/attribution';
 import type { PaymentCapabilities } from '../lib/api-types';
 
-const CATALOG = Object.values(PRODUCTS).sort((a, b) => a.usd - b.usd);
+const CATALOG = Object.values(PRODUCTS).sort((a, b) => b.usd - a.usd);
 
 const Ico = ({ d }: { d: string }) => (
   <svg className="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
@@ -139,6 +139,11 @@ function HomeApp() {
               <WhatsAppCta className="btn-outline" />
               <button type="button" className="btn-ghost" onClick={() => setLookupOpen(true)}>Ya tengo una orden</button>
             </div>
+            <div className="launch-trust" aria-label="Datos operativos principales">
+              <span><strong>24 h</strong> borrado máximo</span>
+              <span><strong>Sin registro</strong> para descargar</span>
+              <span><strong>Cifrado</strong> en tránsito</span>
+            </div>
             <ul className="hero-facts">
               <li>Procesamiento aislado con Ghostscript <span className="mono">-dSAFER</span></li>
               <li>Purga automática de originales y salidas a las 24 h</li>
@@ -229,6 +234,7 @@ function HomeApp() {
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                     <span className="badge">{it.badge}</span>
+                    {it.key === 'p690' && <span className="badge ok">Recomendado</span>}
                     {it.key === 'p690' && <span className="badge neutral">Cobra el total del proyecto</span>}
                   </div>
                   <h3>{it.title}</h3>
@@ -343,6 +349,10 @@ function HomeApp() {
             <Link href="/playground/">Diagnóstico PDF</Link>
             <Link href="/terminos/">Términos</Link>
             <Link href="/privacidad/">Privacidad</Link>
+            <Link href="/legal/reembolso/">Reembolso</Link>
+            <Link href="/status/">Estado</Link>
+            <Link href="/changelog/">Changelog</Link>
+            <Link href="/soporte/">Soporte</Link>
             <a href="/ops/" rel="nofollow">Operaciones</a>
           </div>
         </div>

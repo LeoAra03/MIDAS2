@@ -18,7 +18,8 @@ test('catálogo: 9 planes con precios positivos y p690 marcado como cobro total'
     assert.ok(p.usd > 0 && p.clp > 0, p.key);
     assert.equal(p.deliverables.length >= 3, true, p.key);
   }
-  assert.equal(PRODUCTS.p05.usd, 5);
+  assert.equal(PRODUCTS.p05.usd, 2);
+  assert.equal(PRODUCTS.p29.usd, 19);
   assert.equal(PRODUCTS.p05.kind, 'pdf_pack');
   assert.equal(PRODUCTS.p690.usd, 690);
   assert.equal(PRODUCTS.p690.totalUpfront, true);
@@ -36,7 +37,7 @@ test('toda referencia generada por newOrderRef pasa isValidOrderRef y se aceptan
 });
 
 test('resolvePlan acepta claves y alias históricos sin caer nunca en p120 por defecto', () => {
-  assert.equal(resolvePlan('p05')?.usd, 5);
+  assert.equal(resolvePlan('p05')?.usd, 2);
   assert.equal(resolvePlan('P690')?.usd, 690);
   assert.equal(resolvePlan('diagnostico')?.key, 'p120');
   assert.equal(resolvePlan(undefined), null);

@@ -129,6 +129,40 @@ app.get('/health', async (_request, reply) => {
   return reply.code(healthy ? 200 : 503).send(body);
 });
 
+app.get('/v1/status', {
+  config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+}, async (_request, reply) => {
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const [health, processed24h, purged, completed] = await Promise.all([
+    buildHealth(prisma, redis),
+    prisma.job.count({ where: { status: 'DONE', updatedAt: { gte: since } } }),
+    prisma.job.findFirst({
+      where: { status: { in: ['DELETED', 'EXPIRED'] } },
+      orderBy: { updatedAt: 'desc' },
+      select: { updatedAt: true },
+    }),
+    prisma.job.findMany({
+      where: { status: 'DONE', processingMs: { not: null }, updatedAt: { gte: since } },
+      select: { processingMs: true },
+    }),
+  ]);
+  const durations = completed
+    .map((job) => job.processingMs)
+    .filter((value): value is number => typeof value === 'number')
+    .sort((a, b) => a - b);
+  const p95Index = durations.length ? Math.ceil(durations.length * 0.95) - 1 : -1;
+  const p95Ms = p95Index >= 0 ? durations[p95Index] : null;
+  const uptimeSeconds = Math.max(0, Math.floor(process.uptime()));
+  return reply.code(health.healthy ? 200 : 503).send({
+    status: health.body.status,
+    uptime24h: uptimeSeconds >= 24 * 60 * 60,
+    uptimeSeconds,
+    processed24h,
+    p95Ms,
+    lastPurgedAt: purged?.updatedAt?.toISOString() ?? null,
+  });
+});
+
 app.post('/v1/jobs', {
   config: { rateLimit: { max: 200, timeWindow: '1 minute' } },
 }, async (request, reply) => {

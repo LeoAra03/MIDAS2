@@ -16,6 +16,7 @@ export const metadata: Metadata = {
   alternates: { canonical: '/' },
   icons: {
     icon: [
+      { url: '/brand/midas.svg', type: 'image/svg+xml' },
       { url: '/brand/favicon.png', sizes: '64x64', type: 'image/png' },
       { url: '/brand/icon-192.png', sizes: '192x192', type: 'image/png' },
     ],
@@ -29,7 +30,7 @@ export const metadata: Metadata = {
     siteName: 'MIDAS Technologies',
     title: 'MIDAS Technologies · Automatización, Seguridad y Documentos',
     description: 'Procesamiento documental con borrado en 24 h, diagnóstico técnico en 48 h y agentes de IA operativos. Contratación directa con precio cerrado.',
-    images: [{ url: '/brand/og-midas.jpg', width: 1200, height: 630, alt: 'MIDAS Technologies' }],
+    images: [{ url: '/brand/og-midas.jpg', width: 1200, height: 630, alt: 'MIDAS Technologies · Comprimí PDF sin perder calidad' }],
   },
   twitter: {
     card: 'summary_large_image',

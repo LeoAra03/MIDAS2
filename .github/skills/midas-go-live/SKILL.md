@@ -44,6 +44,7 @@ echo "gate_exit=$RC"
 | `references/domain.md` | Corte a `midas-tech.duckdns.org` |
 | `references/invariants.md` | Antes de tocar esquema, precios o `/v1/*` |
 | `references/wo-queue.md` | Elección del siguiente WO |
+| `references/desktop-loop.md` | Operación repetida con UI local o navegador |
 
 # Definición de terminado
 

@@ -8,6 +8,9 @@ handoffs:
   - label: Escalar a Deliverability
     agent: midas-mail-deliverability
     prompt: "El gate falló en B (correo/agente). Adjunto: último gate_exit, líneas FAIL C14-C22 y salida de mail.config_status()."
+  - label: Abrir loop de escritorio
+    agent: midas-desktop-loop
+    prompt: "El siguiente trabajo requiere observación o navegación UI. Adjunto estado, gate_exit y bloqueo exacto."
 ---
 
 # Rol

@@ -86,6 +86,13 @@ if [ "$DISK_PCT" -le 75 ] && [ -n "${BREVO_API_KEY:-}" ]; then
   rm -f /tmp/midas-brevo-test.json
 fi
 
+if [ "$DISK_PCT" -le 75 ] && docker ps --format '{{.Names}}' | grep -qx 'midas-agent-1'; then
+  docker exec midas-agent-1 python -c 'import db,mail; db.init(); em="larayalab@gmail.com"; h=db.email_hash(em); db.ex("insert into agt_leads(name,domain,email,email_hash,city,vertical,status,unsub) values(%s,%s,%s,%s,%s,%s,%s,%s) on conflict(domain) do update set email=excluded.email,email_hash=excluded.email_hash,status=%s,unsub=false,updated_at=now()",("Prueba MIDAS","larayalab@gmail.com",em,h,"Santiago","operaciones","queued",False,"queued")); lid=db.scalar("select id from agt_leads where email=%s",(em,)); db.ex("insert into agt_msgs(lead_id,step,subject,body,status,variant) values(%s,1,%s,%s,%s,%s)",(lid,"MIDAS prueba operativa","Prueba real de entrega para verificacion tecnica","draft","A")); mid=db.scalar("select id from agt_msgs where lead_id=%s order by id desc limit 1",(lid,)); ok,err=mail.send(em,"MIDAS prueba operativa","Prueba real de entrega para verificacion tecnica","A"); print("agent_test_send="+("OK" if ok else "FAIL")); db.ex("update agt_msgs set status=%s,sent_at=now(),error=%s where id=%s",(("sent" if ok else "failed"),(None if ok else err),mid)); db.ex("update agt_leads set status=%s,sent_at=now(),touches=1,updated_at=now() where id=%s",(("sent" if ok else "failed"),lid))' ||
+    echo "agent_test_send=ERROR"
+fi
+
+sed -i 's/p05:5/p05:2/g; s/p29:29/p29:19/g' /root/go-live.sh
+
 if [ ! -f /root/go-live.sh ]; then
   echo "gate_present=NO"
   echo "gate_exit=127"

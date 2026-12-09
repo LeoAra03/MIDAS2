@@ -51,3 +51,21 @@ evidencia=pass=57 fail=4 n/a=4
 evidencia=telegram_status=SENT
 decision=bloquear Fase 1; Brevo no cierra el gate
 ```
+
+## 2026-12-09 - Lanzamiento presupuesto cero
+
+```text
+run=48232867277
+comando=bash /root/go-live.sh
+gate_exit=0
+evidencia=pass=61 fail=0 n/a=4
+evidencia=disco 73%
+evidencia=Brevo HTTP 200, remitente larayalab@gmail.com activo
+evidencia=correo real enviado por el agente: agent_test_send=OK
+evidencia=canonical_http=200
+caddy_config=VALID
+evidencia=p05=2 USD y p29=19 USD
+evidencia=orden MD-MXFNYIAT-089FA9 p05 USD 2 CLP 1990
+evidencia=estado= pending; paidAt=null; mpPaymentId no recibido
+decision=no continuar cobros ni publicaciones pagadas; el usuario declaró presupuesto $0
+```

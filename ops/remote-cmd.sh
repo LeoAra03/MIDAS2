@@ -36,7 +36,7 @@ if [ -n "${BREVO_API_KEY:-}" ]; then
     python3 -c 'import json,sys; d=json.load(sys.stdin); print("brevo_senders="+",".join(str(s.get("email"))+":"+("active" if s.get("active") else "inactive") for s in d.get("senders",[]) if s))'
   if [ "$DISK_PCT" -le 75 ]; then
     docker compose --env-file .env.prod -f compose.prod.yaml up -d --no-deps --force-recreate api worker >/dev/null
-    docker compose --env-file .env.prod -f compose.agent.yaml up -d --no-deps --force-recreate agent >/dev/null
+    docker compose --env-file .env.prod -f compose.prod.yaml -f compose.agent.yaml up -d --no-deps --force-recreate agent >/dev/null
   else
     echo "disk_blocked=STOP_BEFORE_RECREATE"
   fi

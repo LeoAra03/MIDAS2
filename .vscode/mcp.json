@@ -1,0 +1,18 @@
+{
+  "servers": {
+    "playwright": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@latest",
+        "--executable-path",
+        "C:\\Users\\javie\\AppData\\Local\\Thorium\\Application\\thorium.exe",
+        "--user-data-dir",
+        "${workspaceFolder}\\.pw-thorium",
+        "--browser",
+        "chromium"
+      ]
+    }
+  }
+}

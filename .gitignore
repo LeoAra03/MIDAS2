@@ -62,6 +62,8 @@ Thumbs.db
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
+!.vscode/mcp.json
+.pw-thorium/
 
 # Docker local
 docker-compose.override.yml

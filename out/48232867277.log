@@ -1,0 +1,100 @@
+Warning: Permanently added '138.68.17.10' (ED25519) to the list of known hosts.
+disk_before=73%
+disk_after=73%
+brevo_account_http=200
+brevo_senders=larayalab@gmail.com:active
+time="2026-12-09T05:01:59Z" level=warning msg="Found orphan containers (midas-agent-1) for this project. If you removed or renamed this service in your compose file, you can run this command with the --remove-orphans flag to clean it up."
+ Container midas-api-1 Recreate 
+ Container midas-worker-1 Recreate 
+ Container midas-worker-1 Recreated 
+ Container midas-api-1 Recreated 
+ Container midas-worker-1 Starting 
+ Container midas-api-1 Starting 
+ Container midas-worker-1 Started 
+ Container midas-api-1 Started 
+ Container midas-agent-1 Recreate 
+ Container midas-agent-1 Recreated 
+ Container midas-agent-1 Starting 
+ Container midas-agent-1 Started 
+imap_pass_chars=17
+midas-agent-1 Up 11 seconds (healthy)
+midas-api-1 Up 30 seconds
+caddy_reload=OK
+site_index=YES
+total 136
+drwxr-xr-x 12 1001 1001  4096 Dec  9 04:57 .
+drwxr-xr-x 10 root root  4096 Dec  9 04:58 ..
+drwxr-xr-x  2 1001 1001  4096 Dec  9 04:57 404
+-rw-r--r--  1 1001 1001 13444 Dec  9 04:57 404.html
+drwxr-xr-x  3 1001 1001  4096 Dec  9 04:57 _next
+drwxr-xr-x  2 1001 1001  4096 Dec  9 04:57 brand
+drwxr-xr-x  2 1001 1001  4096 Dec  9 04:57 changelog
+-rw-r--r--  1 1001 1001 49679 Dec  9 04:57 index.html
+-rw-r--r--  1 1001 1001  6139 Dec  9 04:57 index.txt
+drwxr-xr-x  3 1001 1001  4096 Dec  9 04:57 legal
+-rw-r--r--  1 1001 1001   264 Dec  9 04:57 manifest.webmanifest
+canonical_http=200
+caddy_config=VALID
+caddy_sites:
+midas-leoara.duckdns.org {
+  redir https://midas-tech.duckdns.org{uri} 301
+}
+
+midas-tech.duckdns.org {
+  import midas_site
+}
+curl: (35) OpenSSL/3.0.13: error:0A000438:SSL routines::tlsv1 alert internal error
+canonical_local_http=000
+brevo_email_http=201
+agent_test_send=OK
+gate_present=YES
+23:[ "$C" = "200" ] && p C03 "home 200" || f C03 "home HTTP $C"
+27:echo "$H" | grep -qi 'strict-transport-security' && p C05 "HSTS" || f C05 "sin HSTS"
+28:echo "$H" | grep -qi 'content-security-policy' && p C06 "CSP" || f C06 "sin CSP"
+74:[ -n "$BOT" ] && echo "$HOMEH" | grep -q "t.me/$BOT" && p C24 "CTA Telegram en la home" || f C24 "sin CTA Telegram"
+90:  [ "$RU" = "$V" ] && p C28 "$K cotiza $V" || f C28 "$K cotiza ${RU:-?}"
+166:[ "${AC:-0}" -gt 0 ] && p C38 "envios exitosos en 30h ($AC)" || f C38 "sin envios exitosos en 30h"
+83:for kk in p05:2 p29:19 p49:49 p79:79 p120:120 p190:190 p350:350 p450:450 p690:690; do
+97:R=$(curl -s -m 15 -X POST -H 'Content-Type: application/json' -d '{"product":"p05","provider":"mp","email":"gl@midas-tech.tech"}' https://$DOM/v1/orders)
+A=$(getent hosts $DOM | awk '{print $1}' | tail -1)
+[ "$A" = "$IP" ] && p C01 "A $DOM = $IP" || f C01 "A $DOM = ${A:-vacio} (debe ser $IP)"
+A6=$(getent ahostsv6 $DOM 2>/dev/null | awk '{print $1}' | grep -v '::ffff:' | head -1)
+[ -z "$A6" ] && p C02 "sin AAAA real" || n C02 "AAAA real: $A6"
+C=$(curl -s -o /dev/null -w '%{http_code}' -m 10 https://$DOM/)
+[ "$C" = "200" ] && p C03 "home 200" || f C03 "home HTTP $C"
+echo | timeout 10 openssl s_client -connect $DOM:443 -servername $DOM 2>/dev/null | openssl x509 -noout -checkend 604800 >/dev/null 2>&1 \
+  && p C04 "certificado valido >7 dias" || f C04 "certificado ausente o por vencer"
+H=$(curl -sI -m 10 https://$DOM/)
+echo "$H" | grep -qi 'strict-transport-security' && p C05 "HSTS" || f C05 "sin HSTS"
+echo "$H" | grep -qi 'content-security-policy' && p C06 "CSP" || f C06 "sin CSP"
+HJ=$(curl -s -m 15 https://$DOM/health)
+echo "$HJ" | grep -q '"status":"ok"' && p C07 "health ok" || f C07 "health: $(echo "$HJ" | cut -c1-110)"
+set -a; . /etc/midas-alerts.conf 2>/dev/null; set +a
+BOT=$(curl -s -m 10 "https://api.telegram.org/bot$TG_TOKEN/getMe" | grep -o '"username":"[^"]*"' | cut -d'"' -f4)
+[ -n "$BOT" ] && p C23 "bot @$BOT vivo" || f C23 "getMe sin username"
+HOMEH=$(curl -s -m 15 --retry 2 https://$DOM/)
+[ -n "$BOT" ] && echo "$HOMEH" | grep -q "t.me/$BOT" && p C24 "CTA Telegram en la home" || f C24 "sin CTA Telegram"
+D=$(df --output=pcent / | tail -1 | tr -dc '0-9')
+[ "$D" -lt 75 ] && p C25 "disco $D%" || f C25 "disco $D%: $(du -xhd1 / 2>/dev/null | sort -h | tail -3 | awk '{print $2"("$1")"}' | tr '\n' ' ')"
+  K=${kk%%:*}; V=${kk##*:}
+  B=$(echo "$PR" | grep -o "\"$K\":{[^}]*}")
+  [ -n "$B" ] && [ "$(echo "$B" | grep -o true | wc -l)" -eq 3 ] && p C27 "$K con 3 medios" || f C27 "$K medios: ${B:-ausente}"
+  RR=$(curl -s -m 15 -X POST -H 'Content-Type: application/json' -d "{\"product\":\"$K\",\"provider\":\"mp\",\"email\":\"gl@midas-tech.tech\"}" https://$DOM/v1/orders)
+  RU=$(echo "$RR" | grep -o '"usd":[0-9.]*' | cut -d: -f2)
+  RID=$(echo "$RR" | grep -o '"ref":"[^"]*"' | cut -d'"' -f4)
+  [ "$RU" = "$V" ] && p C28 "$K cotiza $V" || f C28 "$K cotiza ${RU:-?}"
+  echo "$RR" | grep -q mercadopago && p C29 "$K con link MP" || f C29 "$K sin link"
+  [ -n "$RID" ] && DEL "$RID"
+PV=$(Q "select v from agt_settings where k in ('paused','pausado','pause') limit 1")
+if [ -z "$PV" ]; then n C36 "sin clave de pausa"
+elif echo "$PV" | grep -qE '^(1|t|true|yes)$'; then f C36 "agente pausado"
+else p C36 "sin pausa"; fi
+n C37 "DAILY_CAP: $(Q "select v from agt_settings where k='daily_cap' limit 1")"
+AC=$(Q "select count(*) from agt_msgs where status='sent' and sent_at > now()-interval '30 hours'")
+[ "${AC:-0}" -gt 0 ] && p C38 "envios exitosos en 30h ($AC)" || f C38 "sin envios exitosos en 30h"
+n C39 "mensajes en failed: $(Q "select count(*) from agt_msgs where status='failed'")"
+NR=$(Q "select count(*) from \"Order\" where status='PAID' and \"priceUsd\"=0 and \"mpPaymentId\" is not null and \"mpPaymentId\" not like 'manual%'")
+pass=61 fail=0 n/a=4
+GO — listo para vender. /root/GO-LIVE-20261209-050248.txt
+gate_exit=0
+telegram_status=SENT

@@ -39,7 +39,7 @@ async function buyPaidPack(plan = 'p05'): Promise<PaidSession> {
   assert.equal(orderRes.status, 201);
   const created = await orderRes.json() as { ref: string; usd: number; address: string; memo: string };
   if (plan === 'p05') {
-    assert.equal(created.usd, 5, 'regresión: `product: p05` nunca debe cotizar $120');
+    assert.equal(created.usd, 2, 'regresión: `product: p05` usa el precio de lanzamiento $2');
     assert.equal(created.memo, created.ref);
     assert.ok(created.address.length > 10);
   }

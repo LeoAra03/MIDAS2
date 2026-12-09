@@ -157,14 +157,64 @@ class DraftAndMailTests(unittest.TestCase):
             captured["body"] = json.loads(req.data.decode())  # type: ignore[attr-defined]
             return FakeResp()
 
-        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        with (
+            mock.patch("urllib.request.urlopen", side_effect=fake_urlopen),
+            mock.patch.object(mail, "_smtp") as smtp,
+        ):
             ok, err = mail.send("Lead@Empresa.cl", "Asunto", "Cuerpo", "B")
         self.assertTrue(ok, err)
+        self.assertEqual(err, "via=brevo")
+        smtp.assert_not_called()
         self.assertEqual(captured["url"], "https://api.brevo.com/v3/smtp/email")
         headers = captured["body"]["headers"]
         self.assertEqual(headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click")
         self.assertIn("/v1/unsubscribe?e=lead%40empresa.cl&s=", headers["List-Unsubscribe"])
         self.assertIn("variant-B", captured["body"]["tags"])
+
+    def test_brevo_error_no_hace_fallback_smtp(self) -> None:
+        for code in (401, 402, 429):
+            with self.subTest(code=code):
+                with (
+                    mock.patch.object(mail, "BREVO", "test-key"),
+                    mock.patch.object(mail, "HOST", "smtp.example.test"),
+                    mock.patch.object(mail, "USER", "user@example.test"),
+                    mock.patch.object(mail, "PASS", "test-password"),
+                    mock.patch.object(mail, "_api", return_value=(False, f"brevo HTTP {code}: error")),
+                    mock.patch.object(mail, "_smtp") as smtp,
+                ):
+                    ok, err = mail.send("lead@example.test", "Asunto", "Cuerpo")
+            self.assertFalse(ok)
+            self.assertIn(str(code), err)
+            smtp.assert_not_called()
+
+    def test_brevo_5xx_si_hace_fallback_smtp(self) -> None:
+        with (
+            mock.patch.object(mail, "BREVO", "test-key"),
+            mock.patch.object(mail, "HOST", "smtp.example.test"),
+            mock.patch.object(mail, "USER", "user@example.test"),
+            mock.patch.object(mail, "PASS", "test-password"),
+            mock.patch.object(mail, "_api", return_value=(False, "brevo HTTP 503: unavailable")),
+            mock.patch.object(mail, "_smtp", return_value=(True, "")) as smtp,
+        ):
+            ok, err = mail.send("lead@example.test", "Asunto", "Cuerpo")
+        self.assertTrue(ok)
+        self.assertEqual(err, "via=smtp")
+        smtp.assert_called_once()
+
+    def test_smtp_solo_se_usa_sin_clave_brevo_y_anota_canal(self) -> None:
+        with (
+            mock.patch.object(mail, "BREVO", ""),
+            mock.patch.object(mail, "HOST", "smtp.example.test"),
+            mock.patch.object(mail, "USER", "user@example.test"),
+            mock.patch.object(mail, "PASS", "test-password"),
+            mock.patch.object(mail, "_smtp", return_value=(True, "")) as smtp,
+            mock.patch.object(mail, "_api") as api,
+        ):
+            ok, channel = mail.send("lead@example.test", "Asunto", "Cuerpo")
+        self.assertTrue(ok)
+        self.assertEqual(channel, "via=smtp")
+        smtp.assert_called_once()
+        api.assert_not_called()
 
 
 class SourcesTests(unittest.TestCase):
@@ -271,6 +321,25 @@ class CycleAndOpsTests(unittest.TestCase):
         self.assertIn("omitidos: IMAP sin verificar", res)
         qd.assert_not_called()
 
+    def test_followup_persiste_canal_en_agt_msgs_error(self) -> None:
+        lead = {"id": 1, "email": "lead@example.test", "name": "Empresa", "vertical": "contable"}
+        insertions: list[tuple[str, tuple]] = []
+        with (
+            mock.patch.object(agent.mail, "ready", return_value=True),
+            mock.patch.object(agent, "imap_configured", return_value=False),
+            mock.patch.object(agent, "sent_today", return_value=0),
+            mock.patch.object(agent, "GAP", 0),
+            mock.patch.object(agent.db, "qd", side_effect=([lead], [])),
+            mock.patch.object(agent.db, "is_suppressed", return_value=False),
+            mock.patch.object(agent.draft, "generate", return_value=draft.DraftResult("s", "b", "A", "v", "m")),
+            mock.patch.object(agent.mail, "send", return_value=(True, "via=brevo")),
+            mock.patch.object(agent.db, "ex", side_effect=lambda q, *a: insertions.append((q, a)) or 1),
+        ):
+            res = agent.act_followups(time.monotonic() + 5, manual=True)
+        self.assertIn("1 seguimientos", res)
+        self.assertIn("error", insertions[0][0])
+        self.assertEqual(insertions[0][1][0][4], "via=brevo")
+
     def test_scan_busca_ultimos_7_dias_y_marca_imap_ok(self) -> None:
         fake = mock.MagicMock()
         fake.search.return_value = ("OK", [b""])
@@ -309,6 +378,7 @@ class CycleAndOpsTests(unittest.TestCase):
         with mock.patch.object(agent.db, "qd", side_effect=lambda q, *a: queries.append(q) or []):
             agent.act_draft(time.monotonic() + 5, manual=True)
         self.assertIn("m.status in ('draft','queued','sent')", queries[0])
+        self.assertIn("m.status='failed' and m.sent_at is not null", queries[0])
         self.assertNotIn("where m.lead_id=l.id)\n", queries[0])
 
     def test_act_send_precheck_brevo_401_conserva_borradores(self) -> None:
@@ -323,19 +393,46 @@ class CycleAndOpsTests(unittest.TestCase):
         qd.assert_not_called()
 
     def test_act_send_error_de_operador_no_quema_tries_ni_marca_failed(self) -> None:
-        updates: list[str] = []
+        cases = (
+            ("Brevo HTTP 401", "x"),
+            ("Brevo HTTP 402", "x"),
+            ("Brevo HTTP 429", "x"),
+            ("smtp auth: 535", ""),
+        )
+        for error, brevo_key in cases:
+            with self.subTest(error=error):
+                updates: list[str] = []
+                with (
+                    mock.patch.object(agent.mail, "ready", return_value=True),
+                    mock.patch.object(agent.mail, "BREVO", brevo_key),
+                    mock.patch.object(agent.mail, "live_check", return_value={"ok": True}),
+                    mock.patch.object(agent, "sent_today", return_value=0),
+                    mock.patch.object(agent.db, "qd", return_value=[{"msg_id": 9, "lead_id": 1, "email": "a@b.cl", "subject": "s", "body": "b", "variant": "A"}]),
+                    mock.patch.object(agent.db, "is_suppressed", return_value=False),
+                    mock.patch.object(agent.mail, "send", return_value=(False, error)),
+                    mock.patch.object(agent.db, "ex", side_effect=lambda q, *a: updates.append(q) or 1),
+                ):
+                    res = agent.act_send(time.monotonic() + 5, manual=True)
+                self.assertIn("0 enviados, 1 errores", res)
+                self.assertFalse(any("tries" in q or "failed" in q for q in updates))
+                self.assertFalse(any("status" in q for q in updates))
+                self.assertTrue(any("error=%s" in q for q in updates))
+
+    def test_act_send_persiste_canal_en_agt_msgs_error(self) -> None:
+        updates: list[tuple[str, tuple]] = []
         with (
             mock.patch.object(agent.mail, "ready", return_value=True),
             mock.patch.object(agent.mail, "BREVO", ""),
             mock.patch.object(agent, "sent_today", return_value=0),
             mock.patch.object(agent.db, "qd", return_value=[{"msg_id": 9, "lead_id": 1, "email": "a@b.cl", "subject": "s", "body": "b", "variant": "A"}]),
             mock.patch.object(agent.db, "is_suppressed", return_value=False),
-            mock.patch.object(agent.mail, "send", return_value=(False, "SMTPAuthenticationError: 535")),
-            mock.patch.object(agent.db, "ex", side_effect=lambda q, *a: updates.append(q) or 1),
+            mock.patch.object(agent.mail, "send", return_value=(True, "via=brevo")),
+            mock.patch.object(agent.db, "ex", side_effect=lambda q, *a: updates.append((q, a)) or 1),
         ):
             res = agent.act_send(time.monotonic() + 5, manual=True)
-        self.assertIn("0 enviados, 1 errores", res)
-        self.assertFalse(any("tries" in q or "failed" in q for q in updates))
+        self.assertIn("1 enviados", res)
+        self.assertIn("error=%s", updates[0][0])
+        self.assertEqual(updates[0][1][0], ("via=brevo", 9))
 
     def test_selfcheck_reporta_brevo_401(self) -> None:
         with (

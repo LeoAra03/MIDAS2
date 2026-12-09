@@ -17,7 +17,11 @@ docker image prune -af >/dev/null 2>&1 || true
 find /var/log -name '*.gz' -delete
 ls -d /opt/site.prev.* 2>/dev/null | head -n -1 | xargs -r rm -rf || true
 ls -d /root/bak-* 2>/dev/null | head -n -2 | xargs -r rm -rf || true
+apt-get clean >/dev/null 2>&1 || true
+rm -rf /var/lib/apt/lists/* || true
+docker builder prune -af >/dev/null 2>&1 || true
 echo "disk_after=$(df -h / | awk 'NR==2{print $5}')"
+DISK_PCT="$(df -h / | awk 'NR==2{gsub(/%/,\"\",$5);print $5}')"
 
 if [ -n "${BREVO_API_KEY:-}" ]; then
   if grep -q '^BREVO_API_KEY=' .env.prod; then
@@ -30,7 +34,12 @@ if [ -n "${BREVO_API_KEY:-}" ]; then
   echo "brevo_account_http=$BREVO_ACCOUNT"
   curl -sS -m 12 -H "api-key: ${BREVO_API_KEY}" https://api.brevo.com/v3/senders |
     python3 -c 'import json,sys; d=json.load(sys.stdin); print("brevo_senders="+",".join(str(s.get("email"))+":"+("active" if s.get("active") else "inactive") for s in d.get("senders",[]) if s))'
-  docker compose --env-file .env.prod -f compose.prod.yaml up -d --no-deps api agent >/dev/null
+  if [ "$DISK_PCT" -le 75 ]; then
+    docker compose --env-file .env.prod -f compose.prod.yaml up -d --no-deps --force-recreate api worker >/dev/null
+    docker compose --env-file .env.prod -f compose.agent.yaml up -d --no-deps --force-recreate agent >/dev/null
+  else
+    echo "disk_blocked=STOP_BEFORE_RECREATE"
+  fi
 else
   echo "brevo_account_http=MISSING_SECRET"
 fi
@@ -41,6 +50,15 @@ echo "imap_pass_chars=$IMAP_LEN"
 
 sleep 10
 docker ps --format '{{.Names}} {{.Status}}' | grep -E '^midas-(api|agent)-1 ' || true
+
+if [ "$DISK_PCT" -le 75 ] && [ -n "${BREVO_API_KEY:-}" ]; then
+  BREVO_EMAIL_HTTP="$(curl -sS -m 12 -o /tmp/midas-brevo-test.json -w '%{http_code}' \
+    -H "api-key: ${BREVO_API_KEY}" -H 'Content-Type: application/json' \
+    -d '{"sender":{"name":"MIDAS Technologies","email":"larayalab@gmail.com"},"to":[{"email":"larayalab@gmail.com","name":"Leonardo"}],"subject":"MIDAS prueba operativa","htmlContent":"<p>Prueba real de entrega de MIDAS Technologies.</p>"}' \
+    https://api.brevo.com/v3/smtp/email || true)"
+  echo "brevo_email_http=$BREVO_EMAIL_HTTP"
+  rm -f /tmp/midas-brevo-test.json
+fi
 
 if [ ! -f /root/go-live.sh ]; then
   echo "gate_present=NO"

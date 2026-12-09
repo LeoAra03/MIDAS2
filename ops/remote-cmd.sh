@@ -50,6 +50,10 @@ echo "imap_pass_chars=$IMAP_LEN"
 
 sleep 10
 docker ps --format '{{.Names}} {{.Status}}' | grep -E '^midas-(api|agent)-1 ' || true
+echo "site_index=$(test -f /opt/site/index.html && echo YES || echo NO)"
+ls -la /opt/site 2>/dev/null | head -n 12 || true
+echo "canonical_http=$(curl -s -o /dev/null -w '%{http_code}' -m 12 https://midas-tech.duckdns.org/ || true)"
+docker exec midas-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 && echo "caddy_config=VALID" || echo "caddy_config=INVALID"
 
 if [ "$DISK_PCT" -le 75 ] && [ -n "${BREVO_API_KEY:-}" ]; then
   BREVO_EMAIL_HTTP="$(curl -sS -m 12 -o /tmp/midas-brevo-test.json -w '%{http_code}' \
@@ -65,6 +69,7 @@ if [ ! -f /root/go-live.sh ]; then
   echo "gate_exit=127"
 else
   echo "gate_present=YES"
+  grep -nE 'C03|C05|C06|C24|C28|C38' /root/go-live.sh | head -n 80 || true
   bash -n /root/go-live.sh
   set +e
   OUT="$(bash /root/go-live.sh 2>&1)"

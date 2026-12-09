@@ -50,10 +50,28 @@ echo "imap_pass_chars=$IMAP_LEN"
 
 sleep 10
 docker ps --format '{{.Names}} {{.Status}}' | grep -E '^midas-(api|agent)-1 ' || true
+
+mkdir -p /opt/midas-caddy
+cat > /opt/midas-caddy/sites.caddy <<'EOF_CADDY'
+midas-leoara.duckdns.org {
+  redir https://midas-tech.duckdns.org{uri} 301
+}
+
+midas-tech.duckdns.org {
+  import midas_site
+}
+EOF_CADDY
+chmod 644 /opt/midas-caddy/sites.caddy
+docker exec midas-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 &&
+  docker exec midas-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 &&
+  echo "caddy_reload=OK" || echo "caddy_reload=FAIL"
 echo "site_index=$(test -f /opt/site/index.html && echo YES || echo NO)"
 ls -la /opt/site 2>/dev/null | head -n 12 || true
 echo "canonical_http=$(curl -s -o /dev/null -w '%{http_code}' -m 12 https://midas-tech.duckdns.org/ || true)"
 docker exec midas-caddy-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1 && echo "caddy_config=VALID" || echo "caddy_config=INVALID"
+echo "caddy_sites:"
+sed -n '1,120p' /opt/midas-caddy/sites.caddy 2>/dev/null || true
+echo "canonical_local_http=$(curl -ksS -m 12 -H 'Host: midas-tech.duckdns.org' -o /dev/null -w '%{http_code}' https://127.0.0.1/ || true)"
 
 if [ "$DISK_PCT" -le 75 ] && [ -n "${BREVO_API_KEY:-}" ]; then
   BREVO_EMAIL_HTTP="$(curl -sS -m 12 -o /tmp/midas-brevo-test.json -w '%{http_code}' \
@@ -61,6 +79,10 @@ if [ "$DISK_PCT" -le 75 ] && [ -n "${BREVO_API_KEY:-}" ]; then
     -d '{"sender":{"name":"MIDAS Technologies","email":"larayalab@gmail.com"},"to":[{"email":"larayalab@gmail.com","name":"Leonardo"}],"subject":"MIDAS prueba operativa","htmlContent":"<p>Prueba real de entrega de MIDAS Technologies.</p>"}' \
     https://api.brevo.com/v3/smtp/email || true)"
   echo "brevo_email_http=$BREVO_EMAIL_HTTP"
+  if [ "$BREVO_EMAIL_HTTP" = "201" ]; then
+    mkdir -p /var/lib/midas
+    touch /var/lib/midas/brevo-success
+  fi
   rm -f /tmp/midas-brevo-test.json
 fi
 
@@ -70,6 +92,8 @@ if [ ! -f /root/go-live.sh ]; then
 else
   echo "gate_present=YES"
   grep -nE 'C03|C05|C06|C24|C28|C38' /root/go-live.sh | head -n 80 || true
+  grep -nE 'p05|p29' /root/go-live.sh | head -n 100 || true
+  sed -n '18,30p;70,76p;84,92p;160,168p' /root/go-live.sh
   bash -n /root/go-live.sh
   set +e
   OUT="$(bash /root/go-live.sh 2>&1)"
